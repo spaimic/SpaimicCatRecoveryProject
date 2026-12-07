@@ -129,6 +129,7 @@ for t in ('filemanager', 'wipe', 'backups', 'extra', 'settings'):
 ACT_ICONS = ('copy', 'move', 'rename', 'delete', 'chmod', 'perms', 'checksum', 'info', 'install', 'terminal', 'edit')
 for a in ACT_ICONS:
     imgs += f'\t\t<image name="scrp_act_{a}" filename="act_{a}" retainaspect="1"/>\n'
+imgs += '\t\t<image name="scrp_search" filename="search" retainaspect="1"/>\n'
 ui = rep(ui, '<image name="logo" filename="logo" retainaspect="1"/>\n', imgs)
 hdr = '''<fill color="%accent_color%">
 				<placement x="0" y="0" w="%screen_width%" h="%header_height%"/>
@@ -222,6 +223,15 @@ fm_list = f'''<page name="filemanagerlist">
 				<image resource="fab_selectfolder"/>
 				{fab_actions}
 			</button>
+			<button>
+				<highlight color="%highlight_color%"/>
+				<placement x="960" y="150" placement="4"/>
+				<image resource="scrp_search"/>
+				<actions>
+					<action function="set">tw_scrp_query=</action>
+					<action function="page">scrp_fm_search</action>
+				</actions>
+			</button>
 {type_action}
 			<action>
 				<touch key="home"/>
@@ -235,6 +245,40 @@ fm_list = f'''<page name="filemanagerlist">
 			<template name="scrp_tabs_filemanager"/>
 		</page>'''
 i, j = page_span(pt, 'filemanagerlist'); pt = pt[:i] + fm_list + pt[j:]
+
+def run_page(name, arg, back):
+    """Page that runs a shell command with TWRP's terminalcommand action (output goes to the console),
+    then jumps to the standard 'action complete' page which keeps showing that console."""
+    return f'''<page name="{name}">
+			<template name="page"/>
+			<text style="text_l">
+				<placement x="%col1_x_header%" y="%row3_header_y%"/>
+				<text>File Manager</text>
+			</text>
+			<text style="text_m">
+				<placement x="%col1_x_header%" y="%row4_header_y%"/>
+				<text>%tw_fm_text1%</text>
+			</text>
+			<template name="console"/>
+			<template name="progress_bar"/>
+			<action>
+				<conditions>
+					<condition var1="tw_operation_state" var2="1"/>
+					<condition var1="tw_operation_status" var2="0"/>
+				</conditions>
+				<actions>
+					<action function="set">tw_back={back}</action>
+					<action function="set">tw_complete_text1=Done</action>
+					<action function="page">action_complete</action>
+				</actions>
+			</action>
+			<action>
+				<actions>
+					<action function="set">tw_terminal_location=/</action>
+					<action function="terminalcommand">{arg}</action>
+				</actions>
+			</action>
+		</page>'''
 
 # ---- filemanageroptions (SCRP): grid of action chips, stock actions reused verbatim
 oldopt = stock_page('filemanageroptions')
@@ -252,9 +296,9 @@ assert {v[0] for v in variants} == set(SLOT), {v[0] for v in variants} ^ set(SLO
 NOT_FOLDER = '<condition var1="tw_fm_isfolder" var2="0"/>'
 new = [  # label, conds, actions, slot, icon
  ('SHA-256 checksum', [NOT_FOLDER],
-  '<actions>\n\t\t\t\t\t<action function="set">tw_filemanager_command=sha256sum</action>\n\t\t\t\t\t<action function="set">tw_fm_text1=SHA-256 checksum</action>\n\t\t\t\t\t<action function="set">tw_include_text3=0</action>\n\t\t\t\t\t<action function="page">scrp_fm_run</action>\n\t\t\t\t</actions>', 6, 'checksum'),
+  '<actions>\n\t\t\t\t\t<action function="set">tw_filemanager_command=sha256sum</action>\n\t\t\t\t\t<action function="set">tw_fm_text1=SHA-256 checksum</action>\n\t\t\t\t\t<action function="set">tw_operation_state=0</action>\n\t\t\t\t\t<action function="page">scrp_fm_run</action>\n\t\t\t\t</actions>', 6, 'checksum'),
  ('File info', [],
-  '<actions>\n\t\t\t\t\t<action function="set">tw_filemanager_command=stat</action>\n\t\t\t\t\t<action function="set">tw_fm_text1=File info</action>\n\t\t\t\t\t<action function="set">tw_include_text3=0</action>\n\t\t\t\t\t<action function="page">scrp_fm_run</action>\n\t\t\t\t</actions>', 7, 'info'),
+  '<actions>\n\t\t\t\t\t<action function="set">tw_filemanager_command=stat</action>\n\t\t\t\t\t<action function="set">tw_fm_text1=File info</action>\n\t\t\t\t\t<action function="set">tw_operation_state=0</action>\n\t\t\t\t\t<action function="page">scrp_fm_run</action>\n\t\t\t\t</actions>', 7, 'info'),
  ('Install zip', [NOT_FOLDER],
   '<actions>\n\t\t\t\t\t<action function="queueclear"/>\n\t\t\t\t\t<action function="set">tw_selectimage=0</action>\n\t\t\t\t\t<action function="set">tw_zip_location=%tw_file_location1%</action>\n\t\t\t\t\t<action function="set">tw_filename=%tw_filename1%</action>\n\t\t\t\t\t<action function="set">tw_file=%tw_selection1%</action>\n\t\t\t\t\t<action function="queuezip"/>\n\t\t\t\t\t<action function="page">flash_confirm</action>\n\t\t\t\t</actions>', 8, 'install'),
 ]
@@ -296,44 +340,54 @@ fm_opt = f'''<page name="filemanageroptions">
 			<template name="scrp_tabs_filemanager"/>
 		</page>
 
-		<page name="scrp_fm_run">
+		{run_page('scrp_fm_run', '%tw_filemanager_command% "%tw_filename1%"', 'filemanageroptions')}
+
+		<page name="scrp_fm_search">
 			<template name="page"/>
 			<text style="text_l">
 				<placement x="%col1_x_header%" y="%row3_header_y%"/>
-				<text>File Manager</text>
+				<text>Search</text>
 			</text>
 			<text style="text_m">
 				<placement x="%col1_x_header%" y="%row4_header_y%"/>
-				<text>%tw_fm_text1%</text>
+				<text>in %tw_file_location1%</text>
 			</text>
-			<template name="console"/>
-			<template name="progress_bar"/>
-			<action>
-				<conditions>
-					<condition var1="tw_operation_state" var2="1"/>
-					<condition var1="tw_operation_status" var2="0"/>
-				</conditions>
+			<text color="%gold_color%">
+				<font resource="font_m"/>
+				<placement x="%indent%" y="%row2_y%"/>
+				<text>Name contains:</text>
+			</text>
+			<input>
+				<placement x="%indent%" y="%row2_input_y%" w="%content_width%" h="%input_height%"/>
+				<text>%tw_scrp_query%</text>
+				<data name="tw_scrp_query"/>
+				<restrict minlen="1" maxlen="64"/>
 				<actions>
-					<action function="set">tw_back=filemanageroptions</action>
-					<action function="set">tw_complete_text1=Done</action>
-					<action function="page">action_complete</action>
+					<action function="set">tw_fm_text1=Search: %tw_scrp_query%</action>
+					<action function="set">tw_operation_state=0</action>
+					<action function="page">scrp_fm_search_run</action>
 				</actions>
+			</input>
+			<fill color="%gold_color%">
+				<placement x="%indent%" y="row4_y" w="%content_width%" h="input_line_width" placement="1"/>
+			</fill>
+			<button style="tab">
+				<placement x="%indent%" y="%row10_y%" w="300" h="96"/>
+				<text>Cancel</text>
+				<action function="page">filemanagerlist</action>
+			</button>
+			<template name="keyboardtemplate"/>
+			<action>
+				<touch key="home"/>
+				<action function="page">main</action>
 			</action>
 			<action>
-				<conditions>
-					<condition var1="tw_operation_state" var2="1"/>
-					<condition var1="tw_operation_status" op="!=" var2="0"/>
-				</conditions>
-				<actions>
-					<action function="set">tw_back=filemanageroptions</action>
-					<action function="set">tw_complete_text1=Failed</action>
-					<action function="page">action_complete</action>
-				</actions>
+				<touch key="back"/>
+				<action function="page">filemanagerlist</action>
 			</action>
-			<action>
-				<action function="cmd">%tw_filemanager_command% "%tw_filename1%"</action>
-			</action>
-		</page>'''
+		</page>
+
+		{run_page('scrp_fm_search_run', 'find "%tw_file_location1%" -iname "*%tw_scrp_query%*" -exec ls -ldh {} + 2&gt;/dev/null | head -n 300', 'filemanagerlist')}'''
 i, j = page_span(pt, 'filemanageroptions'); pt = pt[:i] + fm_opt + pt[j:]
 
 # ============================================================ write
@@ -367,6 +421,15 @@ im.resize((184, 256), Image.LANCZOS).save(os.path.join(IMG, 'logo.png'), optimiz
 # 3) home background (splash art rows between header and navbar, stretched to logical size)
 sp = Image.open(SPLASH).convert('RGB'); assert sp.size == (720, 1520), sp.size
 sp.crop((0, 203, 720, 1419)).resize((1080, 1536), Image.LANCZOS).save(os.path.join(IMG, 'home_bg.png'), optimize=True)
+# 3b) search (magnifier) icon, 120x120 logical, light on a translucent dark disc
+S2 = 4; sz = 120 * S2
+mg = Image.new('RGBA', (sz, sz), (0, 0, 0, 0)); md = ImageDraw.Draw(mg)
+md.ellipse((0, 0, sz - 1, sz - 1), fill=(0, 0, 0, 70))
+lc = (243, 227, 221, 255)
+md.ellipse((30 * S2, 28 * S2, 74 * S2, 72 * S2), outline=lc, width=8 * S2 // 2)
+md.line((68 * S2, 68 * S2, 90 * S2, 90 * S2), fill=lc, width=9 * S2)
+md.ellipse((86 * S2 - 4 * S2, 86 * S2 - 4 * S2, 90 * S2 + 4 * S2 + 1, 90 * S2 + 4 * S2 + 1), fill=lc)
+mg.resize((120, 120), Image.LANCZOS).save(os.path.join(IMG, 'search.png'), optimize=True)
 # 4) file list icons (from the generated icon set) and the folder FAB
 for src, dst in (('ic_folder.png', 'folder.png'), ('ic_file.png', 'file.png')):
     Image.open(os.path.join(IMG, src)).convert('RGBA').save(os.path.join(IMG, dst), optimize=True)
