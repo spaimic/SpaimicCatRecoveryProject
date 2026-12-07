@@ -34,10 +34,13 @@ jobs:
       - name: Generate icons
         run: python tools/make_icons.py icons/src build/gen/twres/images
 
+      - name: Patch theme (SCRP colors, home screen, art)
+        run: python tools/patch_theme.py reference/twres_stock build/gen/twres overlay/twres/images/splash_scrp.png
+
       - name: Repack
         run: |
           python tools/repack.py --base base/recovery.img \
-            --overlay overlay --overlay build/gen \
+            --overlay build/gen --overlay overlay \
             --out out --name SCRP --version "${GITHUB_RUN_NUMBER}" \
             --max-size "$PARTITION_SIZE" --warn-size "$WARN_SIZE"
           { echo '```'; cat out/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

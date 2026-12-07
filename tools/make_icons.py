@@ -8,6 +8,9 @@ from PIL import Image
 LIGHT = (240, 230, 230)   # inactive tab / list icons
 GOLD  = (255, 201, 77)    # folders
 SRC, OUT = sys.argv[1:-1], sys.argv[-1]
+# The stock theme is authored at 1080x1920 and TWRP scales it to the A10 screen
+# (x0.667 for retainaspect images), so icons are authored 1.5x larger than their on-screen size.
+SCALE = float(os.environ.get('SCRP_ICON_SCALE', '1.5'))
 
 def find(name, color=None):
     """color=None -> black original; 'FFFF00' -> yellow variant"""
@@ -24,6 +27,7 @@ def recolor(path, rgb, size):
     a = im.getchannel('A')
     out = Image.new('RGBA', im.size, rgb + (0,))
     out.putalpha(a)
+    size = int(round(size * SCALE))
     if size != im.size[0]:
         out = out.resize((size, size), Image.LANCZOS)
     return out
@@ -58,6 +62,8 @@ for theme, mat, col, size in JOBS:
         p = find(mat, 'FFFF00')
         if not p: missing.append(theme); continue
         im = Image.open(p).convert('RGBA')
+        n = int(round(size * SCALE))
+        if n != im.size[0]: im = im.resize((n, n), Image.LANCZOS)
     else:
         p = find(mat)
         if not p: missing.append(theme); continue
