@@ -1,0 +1,39 @@
+<?xml version="1.0"?>
+<recovery>
+	<details>
+		<resolution width="720" height="1520"/>
+		<author>Spaimic (based on TeamWin TWRP)</author>
+		<title>SCRP</title>
+		<description>SpaimicCat Recovery Project splash screen</description>
+		<themeversion>5</themeversion>
+	</details>
+
+	<resources>
+		<font name="font_s" filename="RobotoCondensed-Regular.ttf" size="30"/>
+		<image name="splash_scrp" filename="splash_scrp"/>
+	</resources>
+
+	<variables>
+		<variable name="screen_width" value="720"/>
+		<variable name="screen_height" value="1520"/>
+		<variable name="background_color" value="#222222"/>
+		<variable name="credit_color" value="#9A9A9A"/>
+	</variables>
+
+	<pages>
+		<page name="splash">
+			<background color="%background_color%"/>
+
+			<image>
+				<image resource="splash_scrp"/>
+				<placement x="0" y="0"/>
+			</image>
+
+			<text color="%credit_color%">
+				<font resource="font_s"/>
+				<placement x="360" y="1440" placement="5"/>
+				<text>Based on TWRP %tw_version%</text>
+			</text>
+		</page>
+	</pages>
+</recovery>
