@@ -1,0 +1,48 @@
+name: Build SCRP recovery
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['overlay/**', 'icons/**', 'tools/**', '.github/workflows/build.yml']
+
+env:
+  PARTITION_SIZE: "55574528"      # blockdev --getsize64 /dev/block/by-name/recovery
+  WARN_SIZE: "52428800"           # 50 MiB comfort margin
+  BASE_RELEASE: base-twrp-3.7.0   # only used if base/recovery.img is not committed
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+
+      - run: pip install pillow
+
+      - name: Get base recovery.img
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          if [ ! -f base/recovery.img ]; then
+            gh release download "$BASE_RELEASE" -p recovery.img -D base
+          fi
+          cd base && sha256sum -c recovery.img.sha256
+
+      - name: Generate icons
+        run: python tools/make_icons.py icons/src build/gen/twres/images
+
+      - name: Repack
+        run: |
+          python tools/repack.py --base base/recovery.img \
+            --overlay overlay --overlay build/gen \
+            --out out --name SCRP --version "${GITHUB_RUN_NUMBER}" \
+            --max-size "$PARTITION_SIZE" --warn-size "$WARN_SIZE"
+          { echo '```'; cat out/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SCRP-${{ github.run_number }}
+          path: out/
