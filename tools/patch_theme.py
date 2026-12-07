@@ -1,22 +1,112 @@
 #!/usr/bin/env python3
 """SCRP theme patcher. Reads the stock TWRP theme (reference/twres_stock) and writes the
-SCRP-styled ui.xml / portrait.xml / art into <out>/twres. Run before repack.py.
+SCRP-styled ui.xml / portrait.xml / art into <out>. Run after make_icons.py, before repack.py.
 
-usage: patch_theme.py <stock_twres_dir> <out_dir> <splash_png>
-The stock theme is authored at 1080x1920 and TWRP scales it to the screen, so all art
-here is authored at that LOGICAL size (physical = logical x 0.667 wide, x 0.7917 tall on A10).
+usage: patch_theme.py <stock_twres_dir> <out_twres_dir> <splash_png> [icons_src_dir]
+The stock theme is authored at 1080x1920 and TWRP scales it to the screen, so all art here
+is authored at that LOGICAL size (physical = logical x 0.667 wide, x 0.7917 tall on the A10).
 """
 import os, re, sys
 from PIL import Image, ImageDraw
 
 STOCK, OUT, SPLASH = sys.argv[1:4]
+ICONS = sys.argv[4] if len(sys.argv) > 4 else None
 GOLD = '#FFC94D'
+NEW_ACCENT = (208, 58, 34)
 
 def rep(s, old, new, count=1):
-    assert s.count(old) == count, f'expected {count}x: {old[:60]!r}, found {s.count(old)}'
+    assert s.count(old) == count, f'expected {count}x: {old[:70]!r}, found {s.count(old)}'
     return s.replace(old, new)
 
-# ------------------------------------------------------------------ ui.xml
+def cond_xml(conds):
+    if not conds: return ''
+    if len(conds) == 1: return conds[0]
+    return '<conditions>\n\t\t\t\t\t' + '\n\t\t\t\t\t'.join(conds) + '\n\t\t\t\t</conditions>'
+
+# ============================================================ tab bar (shared by SCRP pages)
+TAB_Y, TAB_H, TAB_W = 1602, 190, 216
+TABS = [
+ ('filemanager', 'File', 'Manager', '<action function="page">filemanagerlist</action>'),
+ ('wipe', 'Advanced', 'Wipe', '<actions>\n\t\t\t\t\t<action function="set">partitionlisterror=0</action>\n\t\t\t\t\t<action function="page">advancedwipe</action>\n\t\t\t\t</actions>'),
+ ('backups', 'Backups', '', '<action function="page">backup</action>'),
+ ('extra', 'Extra', 'Options', '<action function="page">advanced</action>'),
+ ('settings', 'Settings', '', '<action function="page">settings</action>'),
+]
+
+def tabbar(active):
+    x = [f'''<fill color="%accent_color%">
+				<placement x="0" y="{TAB_Y}" w="%screen_width%" h="{TAB_H}"/>
+			</fill>
+			<fill color="%gold_color%">
+				<placement x="0" y="{TAB_Y}" w="%screen_width%" h="4"/>
+			</fill>''']
+    for k, (key, l1, l2, act) in enumerate(TABS):
+        cx = k * TAB_W + TAB_W // 2; on = (key == active)
+        if on:
+            x.append(f'''
+			<fill color="#00000038">
+				<placement x="{k*TAB_W}" y="{TAB_Y+4}" w="{TAB_W}" h="{TAB_H-4}"/>
+			</fill>
+			<fill color="%gold_color%">
+				<placement x="{k*TAB_W+20}" y="{TAB_Y+TAB_H-10}" w="{TAB_W-40}" h="8"/>
+			</fill>''')
+        elif k:
+            x.append(f'''
+			<fill color="#00000040">
+				<placement x="{k*TAB_W-1}" y="{TAB_Y+10}" w="2" h="{TAB_H-20}"/>
+			</fill>''')
+        x.append(f'''
+			<image>
+				<image resource="scrp_tab_{key}{'_active' if on else ''}"/>
+				<placement x="{cx}" y="{TAB_Y+62}" placement="4"/>
+			</image>''')
+        ys = (TAB_Y + 112, TAB_Y + 148) if l2 else (TAB_Y + 130,)
+        for yy, txt in zip(ys, (l1, l2)):
+            x.append(f'''
+			<text color="{'%gold_color%' if on else '%tab_text_color%'}">
+				<font resource="font_tab"/>
+				<placement x="{cx}" y="{yy}" placement="5"/>
+				<text>{txt}</text>
+			</text>''')
+        x.append(f'''
+			<button style="tab">
+				<placement x="{k*TAB_W}" y="{TAB_Y}" w="{TAB_W}" h="{TAB_H}"/>
+				{act}
+			</button>''')
+    return '\n'.join(x)
+
+def chip(x, y, w, h, label, act, conds=(), icon=None, font='font_s'):
+    c = cond_xml(list(conds))
+    cc = ('\n\t\t\t\t' + c) if c else ''
+    out = f'''
+			<fill color="%gold_color%">{cc}
+				<placement x="{x}" y="{y}" w="{w}" h="{h}"/>
+			</fill>
+			<fill color="%chip_bg_color%">{cc}
+				<placement x="{x+3}" y="{y+3}" w="{w-6}" h="{h-6}"/>
+			</fill>'''
+    tx = x + w // 2; place = 'placement="5"'
+    if icon:
+        out += f'''
+			<image>{cc}
+				<image resource="scrp_act_{icon}"/>
+				<placement x="{x+72}" y="{y+h//2}" placement="4"/>
+			</image>'''
+        tx = x + 140; place = ''
+    out += f'''
+			<text color="%text_color%">{cc}
+				<font resource="{font}"/>
+				<placement x="{tx}" y="{y+(h-36)//2}" {place}/>
+				<text>{label}</text>
+			</text>
+			<button style="tab">{cc}
+				<placement x="{x}" y="{y}" w="{w}" h="{h}"/>
+				{act}
+			</button>
+'''
+    return out
+
+# ============================================================ ui.xml
 ui = open(os.path.join(STOCK, 'ui.xml'), encoding='utf-8').read()
 ui = rep(ui, '<title>Backup Naowz</title>', '<title>SpaimicCat Recovery Project</title>')
 ui = rep(ui, '<variable name="background_color" value="#1A1A1A"/>', '<variable name="background_color" value="#232323"/>')
@@ -27,6 +117,8 @@ ui = rep(ui, '<variable name="accent_color" value="#0090CA"/>',
          '\t\t<variable name="tab_text_color" value="#F3E3DD"/>')
 ui = rep(ui, '<variable name="accent_color_semitransparent" value="#0090CA30"/>', '<variable name="accent_color_semitransparent" value="#D03A2230"/>')
 ui = rep(ui, '<variable name="highlight" value="#0090CA"/>', '<variable name="highlight" value="#D03A22"/>')
+ui = rep(ui, '<variable name="fileselector_linecolor" value="#555555"/>', '<variable name="fileselector_linecolor" value="#3A3A3A"/>')
+ui = rep(ui, '<variable name="fileselector_highlight_color" value="#555555"/>', '<variable name="fileselector_highlight_color" value="#7A2E22"/>')
 ui = rep(ui, '<font name="font_s" filename="RobotoCondensed-Regular.ttf" size="36"/>',
          '<font name="font_s" filename="RobotoCondensed-Regular.ttf" size="36"/>\n'
          '\t\t<font name="font_tab" filename="RobotoCondensed-Regular.ttf" size="33"/>')
@@ -34,8 +126,10 @@ imgs = '<image name="logo" filename="logo" retainaspect="1"/>\n\t\t<image name="
 for t in ('filemanager', 'wipe', 'backups', 'extra', 'settings'):
     imgs += f'\t\t<image name="scrp_tab_{t}" filename="tab_{t}" retainaspect="1"/>\n'
     imgs += f'\t\t<image name="scrp_tab_{t}_active" filename="tab_{t}_active" retainaspect="1"/>\n'
+ACT_ICONS = ('copy', 'move', 'rename', 'delete', 'chmod', 'perms', 'checksum', 'info', 'install', 'terminal', 'edit')
+for a in ACT_ICONS:
+    imgs += f'\t\t<image name="scrp_act_{a}" filename="act_{a}" retainaspect="1"/>\n'
 ui = rep(ui, '<image name="logo" filename="logo" retainaspect="1"/>\n', imgs)
-# gold line under the header on every page (header fill is the first accent fill in the page template)
 hdr = '''<fill color="%accent_color%">
 				<placement x="0" y="0" w="%screen_width%" h="%header_height%"/>
 			</fill>
@@ -45,26 +139,27 @@ ui = rep(ui, hdr, hdr + '''
 				<placement x="0" y="250" w="%screen_width%" h="6"/>
 			</fill>
 ''')
+tpl = ''.join(f'\t\t<template name="scrp_tabs_{k}">\n\t\t\t{tabbar(None if k == "none" else k)}\n\t\t</template>\n\n'
+              for k in ['none'] + [t[0] for t in TABS])
+ui = rep(ui, '\t\t<template name="progress_bar">', tpl + '\t\t<template name="progress_bar">')
 
-# ------------------------------------------------------------------ portrait.xml main2
+# ============================================================ portrait.xml
 pt = open(os.path.join(STOCK, 'portrait.xml'), encoding='utf-8').read()
-i = pt.index('<page name="main2">'); j = pt.index('</page>', i) + len('</page>')
 
-TAB_Y, TAB_H, TAB_W = 1602, 190, 216
-tabs = [  # key, line1, line2, actions
- ('filemanager', 'File', 'Manager', '<action function="page">filemanagerlist</action>'),
- ('wipe', 'Advanced', 'Wipe', '<actions>\n\t\t\t\t\t<action function="set">partitionlisterror=0</action>\n\t\t\t\t\t<action function="page">advancedwipe</action>\n\t\t\t\t</actions>'),
- ('backups', 'Backups', '', '<action function="page">backup</action>'),
- ('extra', 'Extra', 'Options', '<action function="page">advanced</action>'),
- ('settings', 'Settings', '', '<action function="page">settings</action>'),
-]
-chips = [
- (60, 'Install', '<actions>\n\t\t\t\t\t<action function="queueclear"/>\n\t\t\t\t\t<action function="set">tw_selectimage=0</action>\n\t\t\t\t\t<action function="page">install</action>\n\t\t\t\t</actions>'),
- (390, 'Mount', '<action function="page">mount</action>'),
- (720, 'Reboot', '<action function="page">reboot</action>'),
-]
-x = []
-x.append('''<page name="main2">
+def page_span(text, name):
+    i = text.index(f'<page name="{name}">'); j = text.index('</page>', i) + len('</page>'); return i, j
+
+def stock_page(name):
+    i, j = page_span(pt, name); return pt[i:j]
+
+# fileselector style: gold path header
+i = pt.index('<style name="fileselector">'); j = pt.index('</style>', i)
+blk = rep(pt[i:j], 'textcolor="%accent_color%" separatorcolor="%accent_color%"', 'textcolor="%gold_color%" separatorcolor="%gold_color%"')
+pt = pt[:i] + blk + pt[j:]
+
+# ---- main2 (home)
+def main2():
+    x = ['''<page name="main2">
 			<template name="page"/>
 
 			<image>
@@ -92,74 +187,193 @@ x.append('''<page name="main2">
 				<placement x="%center_x%" y="1262" placement="5"/>
 				<text>Click any menu at the bottom to start</text>
 			</text>
-''')
-for cx, label, act in chips:
-    x.append(f'''
-			<fill color="%gold_color%">
-				<placement x="{cx}" y="1430" w="300" h="96"/>
-			</fill>
-			<fill color="%chip_bg_color%">
-				<placement x="{cx+3}" y="1433" w="294" h="90"/>
-			</fill>
-			<button style="tab">
-				<placement x="{cx}" y="1430" w="300" h="96"/>
-				<text>{label}</text>
-				{act}
-			</button>
-''')
-x.append(f'''
-			<fill color="%accent_color%">
-				<placement x="0" y="{TAB_Y}" w="%screen_width%" h="{TAB_H}"/>
-			</fill>
-			<fill color="%gold_color%">
-				<placement x="0" y="{TAB_Y}" w="%screen_width%" h="4"/>
-			</fill>
-''')
-for k, (key, l1, l2, act) in enumerate(tabs):
-    cx = k * TAB_W + TAB_W // 2
-    if k: x.append(f'''
-			<fill color="#00000040">
-				<placement x="{k*TAB_W-1}" y="{TAB_Y+10}" w="2" h="{TAB_H-20}"/>
-			</fill>''')
-    x.append(f'''
-			<image>
-				<image resource="scrp_tab_{key}"/>
-				<placement x="{cx}" y="{TAB_Y+62}" placement="4"/>
-			</image>''')
-    ys = (TAB_Y + 112, TAB_Y + 148) if l2 else (TAB_Y + 130,)
-    for yy, txt in zip(ys, (l1, l2)):
-        x.append(f'''
-			<text color="%tab_text_color%">
-				<font resource="font_tab"/>
-				<placement x="{cx}" y="{yy}" placement="5"/>
-				<text>{txt}</text>
-			</text>''')
-    x.append(f'''
-			<button style="tab">
-				<placement x="{k*TAB_W}" y="{TAB_Y}" w="{TAB_W}" h="{TAB_H}"/>
-				{act}
-			</button>
-''')
-x.append('\t\t</page>')
-pt = pt[:i] + ''.join(x) + pt[j:]
+''']
+    for cx, label, act in ((60, 'Install', '<actions>\n\t\t\t\t\t<action function="queueclear"/>\n\t\t\t\t\t<action function="set">tw_selectimage=0</action>\n\t\t\t\t\t<action function="page">install</action>\n\t\t\t\t</actions>'),
+                           (390, 'Mount', '<action function="page">mount</action>'),
+                           (720, 'Reboot', '<action function="page">reboot</action>')):
+        x.append(chip(cx, 1430, 300, 96, label, act, font='font_m'))
+    x.append('\n\t\t\t<template name="scrp_tabs_none"/>\n\t\t</page>')
+    return ''.join(x)
 
-# ------------------------------------------------------------------ write xml
+i, j = page_span(pt, 'main2'); pt = pt[:i] + main2() + pt[j:]
+
+# ---- filemanagerlist (SCRP)
+old = stock_page('filemanagerlist')
+fsel = re.search(r'<fileselector>.*?</fileselector>', old, re.S).group(0)
+fsel = rep(fsel, 'h="%fileselector_filemanager_height%"', 'h="1218"')
+type_action = re.search(r'\t\t\t<action>\s*<actions>\s*<action function="set">tw_fm_type=.*?</action>\s*</actions>\s*</action>', old, re.S).group(0)
+fab_actions = re.search(r'<button style="fab">.*?(<actions>.*?</actions>)', old, re.S).group(1)
+modified = re.search(r'\t\t\t<action>\s*<condition var1="tw_filename1" op="modified"/>.*?</action>\s*</action>', old, re.S).group(0)
+fm_list = f'''<page name="filemanagerlist">
+			<template name="page"/>
+			<text style="text_l">
+				<placement x="%col1_x_header%" y="%row3_header_y%"/>
+				<text>File Manager</text>
+			</text>
+			<text style="text_m">
+				<placement x="%col1_x_header%" y="%row4_header_y%"/>
+				<text>Tap a file for actions</text>
+			</text>
+			<template name="sort_options"/>
+			{fsel}
+			<button>
+				<highlight color="%highlight_color%"/>
+				<placement x="%indent_right%" y="1380" placement="1"/>
+				<image resource="fab_selectfolder"/>
+				{fab_actions}
+			</button>
+{type_action}
+			<action>
+				<touch key="home"/>
+				<action function="page">main</action>
+			</action>
+			<action>
+				<touch key="back"/>
+				<action function="page">main</action>
+			</action>
+{modified}
+			<template name="scrp_tabs_filemanager"/>
+		</page>'''
+i, j = page_span(pt, 'filemanagerlist'); pt = pt[:i] + fm_list + pt[j:]
+
+# ---- filemanageroptions (SCRP): grid of action chips, stock actions reused verbatim
+oldopt = stock_page('filemanageroptions')
+variants = []
+for b in re.findall(r'<button style="main_button_half_height">(.*?)</button>', oldopt, re.S):
+    conds = re.findall(r'<condition [^>]*/>', b)
+    label = re.search(r'<text>\{@\w+=([^}]*)\}</text>', b).group(1)
+    act = b[b.index('</text>') + 7:].strip()
+    variants.append((label, conds, act))
+SLOT = {'Copy File': (0, 'copy'), 'Copy Folder': (0, 'copy'), 'Move': (1, 'move'),
+        'Rename File': (2, 'rename'), 'Rename Folder': (2, 'rename'), 'Delete': (3, 'delete'),
+        'chmod 755': (4, 'chmod'), 'chmod': (5, 'perms'),
+        'Edit File': (9, 'edit'), 'Open Terminal Here': (9, 'terminal')}
+assert {v[0] for v in variants} == set(SLOT), {v[0] for v in variants} ^ set(SLOT)
+NOT_FOLDER = '<condition var1="tw_fm_isfolder" var2="0"/>'
+new = [  # label, conds, actions, slot, icon
+ ('SHA-256 checksum', [NOT_FOLDER],
+  '<actions>\n\t\t\t\t\t<action function="set">tw_filemanager_command=sha256sum</action>\n\t\t\t\t\t<action function="set">tw_fm_text1=SHA-256 checksum</action>\n\t\t\t\t\t<action function="set">tw_include_text3=0</action>\n\t\t\t\t\t<action function="page">scrp_fm_run</action>\n\t\t\t\t</actions>', 6, 'checksum'),
+ ('File info', [],
+  '<actions>\n\t\t\t\t\t<action function="set">tw_filemanager_command=stat</action>\n\t\t\t\t\t<action function="set">tw_fm_text1=File info</action>\n\t\t\t\t\t<action function="set">tw_include_text3=0</action>\n\t\t\t\t\t<action function="page">scrp_fm_run</action>\n\t\t\t\t</actions>', 7, 'info'),
+ ('Install zip', [NOT_FOLDER],
+  '<actions>\n\t\t\t\t\t<action function="queueclear"/>\n\t\t\t\t\t<action function="set">tw_selectimage=0</action>\n\t\t\t\t\t<action function="set">tw_zip_location=%tw_file_location1%</action>\n\t\t\t\t\t<action function="set">tw_filename=%tw_filename1%</action>\n\t\t\t\t\t<action function="set">tw_file=%tw_selection1%</action>\n\t\t\t\t\t<action function="queuezip"/>\n\t\t\t\t\t<action function="page">flash_confirm</action>\n\t\t\t\t</actions>', 8, 'install'),
+]
+chips_xml = ''
+COLX, ROWY, CW, CH = (36, 552), 470, 492, 118
+for label, conds, act in variants:
+    slot, icon = SLOT[label]
+    chips_xml += chip(COLX[slot % 2], ROWY + (slot // 2) * 140, CW, CH, label, act, conds, icon)
+for label, conds, act, slot, icon in new:
+    chips_xml += chip(COLX[slot % 2], ROWY + (slot // 2) * 140, CW, CH, label, act, conds, icon)
+fm_opt = f'''<page name="filemanageroptions">
+			<template name="page"/>
+			<text style="text_l">
+				<placement x="%col1_x_header%" y="%row3_header_y%"/>
+				<text>File Manager</text>
+			</text>
+			<text style="text_m">
+				<placement x="%col1_x_header%" y="%row4_header_y%"/>
+				<text>Choose Action</text>
+			</text>
+			<text color="%gold_color%">
+				<font resource="font_m"/>
+				<placement x="%indent%" y="290"/>
+				<text>{{@fm_selected=%tw_fm_type% selected:}}</text>
+			</text>
+			<text style="text_m">
+				<placement x="%indent%" y="350"/>
+				<text>%tw_filename1%</text>
+			</text>
+{chips_xml}
+			<action>
+				<touch key="home"/>
+				<action function="page">main</action>
+			</action>
+			<action>
+				<touch key="back"/>
+				<action function="page">filemanagerlist</action>
+			</action>
+			<template name="scrp_tabs_filemanager"/>
+		</page>
+
+		<page name="scrp_fm_run">
+			<template name="page"/>
+			<text style="text_l">
+				<placement x="%col1_x_header%" y="%row3_header_y%"/>
+				<text>File Manager</text>
+			</text>
+			<text style="text_m">
+				<placement x="%col1_x_header%" y="%row4_header_y%"/>
+				<text>%tw_fm_text1%</text>
+			</text>
+			<template name="console"/>
+			<template name="progress_bar"/>
+			<action>
+				<conditions>
+					<condition var1="tw_operation_state" var2="1"/>
+					<condition var1="tw_operation_status" var2="0"/>
+				</conditions>
+				<actions>
+					<action function="set">tw_back=filemanageroptions</action>
+					<action function="set">tw_complete_text1=Done</action>
+					<action function="page">action_complete</action>
+				</actions>
+			</action>
+			<action>
+				<conditions>
+					<condition var1="tw_operation_state" var2="1"/>
+					<condition var1="tw_operation_status" op="!=" var2="0"/>
+				</conditions>
+				<actions>
+					<action function="set">tw_back=filemanageroptions</action>
+					<action function="set">tw_complete_text1=Failed</action>
+					<action function="page">action_complete</action>
+				</actions>
+			</action>
+			<action>
+				<action function="cmd">%tw_filemanager_command% "%tw_filename1%"</action>
+			</action>
+		</page>'''
+i, j = page_span(pt, 'filemanageroptions'); pt = pt[:i] + fm_opt + pt[j:]
+
+# ============================================================ write
 os.makedirs(os.path.join(OUT, 'images'), exist_ok=True)
 open(os.path.join(OUT, 'ui.xml'), 'w', encoding='utf-8').write(ui)
 open(os.path.join(OUT, 'portrait.xml'), 'w', encoding='utf-8').write(pt)
 
-# ------------------------------------------------------------------ art (logical size)
-# paw logo, 184x256 (stock logo size), drawn 4x then downsampled
+# ============================================================ art (logical size)
+IMG = os.path.join(OUT, 'images')
+# 1) recolor the stock images that have the blue accent baked in (checkboxes, progress, sliders...)
+SKIP = {'splashlogo.png', 'splashteamwin.png', 'file.png', 'fab_selectfolder.png', 'logo.png'}
+recolored = 0
+for fn in sorted(os.listdir(os.path.join(STOCK, 'images'))):
+    if not fn.endswith('.png') or fn in SKIP: continue
+    im = Image.open(os.path.join(STOCK, 'images', fn)).convert('RGBA'); px = im.load(); changed = False
+    for yy in range(im.height):
+        for xx in range(im.width):
+            r, g, b, a = px[xx, yy]
+            if a and b > r + 60 and b >= g and 100 <= g <= 200 and r < 140:   # blue family
+                w = r / 255.0                                                   # blend toward white
+                px[xx, yy] = tuple(int(NEW_ACCENT[k] * (1 - w) + 255 * w) for k in range(3)) + (a,); changed = True
+    if changed: im.save(os.path.join(IMG, fn), optimize=True); recolored += 1
+# 2) paw logo, 184x256 (stock logo size)
 S = 4; W, H = 184 * S, 256 * S
 im = Image.new('RGBA', (W, H), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
 gold = (255, 201, 77, 255); cx, cy = W // 2, H // 2 + 20
-d.ellipse((cx - 150, cy + 10, cx + 150, cy + 230), fill=gold)                 # main pad
+d.ellipse((cx - 150, cy + 10, cx + 150, cy + 230), fill=gold)
 for dx, dy, rx, ry in ((-210, -60, 52, 72), (-80, -150, 56, 78), (80, -150, 56, 78), (210, -60, 52, 72)):
     d.ellipse((cx + dx - rx, cy + dy - ry, cx + dx + rx, cy + dy + ry), fill=gold)
-im.resize((184, 256), Image.LANCZOS).save(os.path.join(OUT, 'images', 'logo.png'), optimize=True)
-
-# home background: splash art rows between header and navbar, stretched to logical size
-sp = Image.open(SPLASH).convert('RGB')
-assert sp.size == (720, 1520), sp.size
-sp.crop((0, 203, 720, 1419)).resize((1080, 1536), Image.LANCZOS).save(os.path.join(OUT, 'images', 'home_bg.png'), optimize=True)
-print('theme patched ->', OUT)
+im.resize((184, 256), Image.LANCZOS).save(os.path.join(IMG, 'logo.png'), optimize=True)
+# 3) home background (splash art rows between header and navbar, stretched to logical size)
+sp = Image.open(SPLASH).convert('RGB'); assert sp.size == (720, 1520), sp.size
+sp.crop((0, 203, 720, 1419)).resize((1080, 1536), Image.LANCZOS).save(os.path.join(IMG, 'home_bg.png'), optimize=True)
+# 4) file list icons (from the generated icon set) and the folder FAB
+for src, dst in (('ic_folder.png', 'folder.png'), ('ic_file.png', 'file.png')):
+    Image.open(os.path.join(IMG, src)).convert('RGBA').save(os.path.join(IMG, dst), optimize=True)
+if ICONS:
+    ic = Image.open(os.path.join(ICONS, 'folder_open.png')).convert('RGBA').resize((92, 92), Image.LANCZOS)
+    big = Image.new('RGBA', (216 * 4, 192 * 4), (0, 0, 0, 0)); dd = ImageDraw.Draw(big)
+    dd.ellipse((108 * 4 - 84 * 4, 96 * 4 - 84 * 4, 108 * 4 + 84 * 4, 96 * 4 + 84 * 4), fill=gold)
+    fab = big.resize((216, 192), Image.LANCZOS); fab.alpha_composite(ic, (108 - 46, 96 - 46))
+    fab.save(os.path.join(IMG, 'fab_selectfolder.png'), optimize=True)
+print(f'theme patched -> {OUT} ({recolored} stock images recolored)')

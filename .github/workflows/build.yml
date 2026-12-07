@@ -35,7 +35,7 @@ jobs:
         run: python tools/make_icons.py icons/src build/gen/twres/images
 
       - name: Patch theme (SCRP colors, home screen, art)
-        run: python tools/patch_theme.py reference/twres_stock build/gen/twres overlay/twres/images/splash_scrp.png
+        run: python tools/patch_theme.py reference/twres_stock build/gen/twres overlay/twres/images/splash_scrp.png icons/src
 
       - name: Repack
         run: |

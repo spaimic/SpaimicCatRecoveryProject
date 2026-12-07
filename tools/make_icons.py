@@ -48,6 +48,8 @@ JOBS = [
  ('act_install','system_update_alt',LIGHT,48), ('act_copy','file_copy',LIGHT,48),
  ('act_move','drive_file_move',LIGHT,48), ('act_rename','edit',LIGHT,48),
  ('act_delete','delete',LIGHT,48), ('act_checksum','fingerprint',LIGHT,48),
+ ('act_chmod','lock_open',LIGHT,48), ('act_info','file_open',LIGHT,48),
+ ('act_terminal','terminal',LIGHT,48), ('act_edit','edit_square',LIGHT,48),
  ('act_perms','lock',LIGHT,48), ('act_newfolder','add',LIGHT,48),
  # generic
  ('btn_close','close',LIGHT,48), ('btn_ok','check_mark',LIGHT,48), ('btn_save','save',LIGHT,48),
