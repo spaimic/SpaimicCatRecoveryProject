@@ -12,6 +12,8 @@ from PIL import Image, ImageDraw
 STOCK, OUT, SPLASH = sys.argv[1:4]
 ICONS = sys.argv[4] if len(sys.argv) > 4 else None
 GOLD = '#FFC94D'
+# SCRP_CPP=1 when the recovery is built with patches/bootable_recovery (rich rows + in-list search)
+CPP = os.environ.get('SCRP_CPP') == '1'
 NEW_ACCENT = (208, 58, 34)
 
 def rep(s, old, new, count=1):
@@ -114,7 +116,10 @@ ui = rep(ui, '<variable name="accent_color" value="#0090CA"/>',
          '<variable name="accent_color" value="#D03A22"/>\n'
          f'\t\t<variable name="gold_color" value="{GOLD}"/>\n'
          '\t\t<variable name="chip_bg_color" value="#2E2E2E"/>\n'
-         '\t\t<variable name="tab_text_color" value="#F3E3DD"/>')
+         '\t\t<variable name="tab_text_color" value="#F3E3DD"/>\n'
+         '\t\t<variable name="tw_scrp_searching" value="0"/>\n'
+         '\t\t<variable name="tw_scrp_filter" value=""/>\n'
+         '\t\t<variable name="tw_scrp_query" value=""/>')
 ui = rep(ui, '<variable name="accent_color_semitransparent" value="#0090CA30"/>', '<variable name="accent_color_semitransparent" value="#D03A2230"/>')
 ui = rep(ui, '<variable name="highlight" value="#0090CA"/>', '<variable name="highlight" value="#D03A22"/>')
 ui = rep(ui, '<variable name="fileselector_linecolor" value="#555555"/>', '<variable name="fileselector_linecolor" value="#3A3A3A"/>')
@@ -130,6 +135,7 @@ ACT_ICONS = ('copy', 'move', 'rename', 'delete', 'chmod', 'perms', 'checksum', '
 for a in ACT_ICONS:
     imgs += f'\t\t<image name="scrp_act_{a}" filename="act_{a}" retainaspect="1"/>\n'
 imgs += '\t\t<image name="scrp_search" filename="search" retainaspect="1"/>\n'
+imgs += '\t\t<image name="scrp_search_clear" filename="search_clear" retainaspect="1"/>\n'
 ui = rep(ui, '<image name="logo" filename="logo" retainaspect="1"/>\n', imgs)
 hdr = '''<fill color="%accent_color%">
 				<placement x="0" y="0" w="%screen_width%" h="%header_height%"/>
@@ -202,6 +208,10 @@ i, j = page_span(pt, 'main2'); pt = pt[:i] + main2() + pt[j:]
 old = stock_page('filemanagerlist')
 fsel = re.search(r'<fileselector>.*?</fileselector>', old, re.S).group(0)
 fsel = rep(fsel, 'h="%fileselector_filemanager_height%"', 'h="1218"')
+if CPP:
+    fsel = rep(fsel, '</fileselector>', '''\t<rowinfo font="font_s" color="#9A9A9A" badge="%gold_color%" badgetext="#1A1A1A" archive="%accent_color%" apk="#3DA35D"/>
+\t\t\t\t<search name="tw_scrp_filter"/>
+\t\t\t</fileselector>''')
 type_action = re.search(r'\t\t\t<action>\s*<actions>\s*<action function="set">tw_fm_type=.*?</action>\s*</actions>\s*</action>', old, re.S).group(0)
 fab_actions = re.search(r'<button style="fab">.*?(<actions>.*?</actions>)', old, re.S).group(1)
 modified = re.search(r'\t\t\t<action>\s*<condition var1="tw_filename1" op="modified"/>.*?</action>\s*</action>', old, re.S).group(0)
@@ -212,8 +222,14 @@ fm_list = f'''<page name="filemanagerlist">
 				<text>File Manager</text>
 			</text>
 			<text style="text_m">
+				<condition var1="tw_scrp_searching" var2="0"/>
 				<placement x="%col1_x_header%" y="%row4_header_y%"/>
 				<text>Tap a file for actions</text>
+			</text>
+			<text style="text_m">
+				<condition var1="tw_scrp_searching" var2="1"/>
+				<placement x="%col1_x_header%" y="%row4_header_y%"/>
+				<text>Search: %tw_scrp_filter%</text>
 			</text>
 			<template name="sort_options"/>
 			{fsel}
@@ -224,12 +240,22 @@ fm_list = f'''<page name="filemanagerlist">
 				{fab_actions}
 			</button>
 			<button>
+				<condition var1="tw_scrp_searching" var2="0"/>
 				<highlight color="%highlight_color%"/>
 				<placement x="960" y="150" placement="4"/>
 				<image resource="scrp_search"/>
 				<actions>
 					<action function="set">tw_scrp_query=</action>
 					<action function="page">scrp_fm_search</action>
+				</actions>
+			</button>
+			<button>
+				<condition var1="tw_scrp_searching" var2="1"/>
+				<highlight color="%highlight_color%"/>
+				<placement x="960" y="150" placement="4"/>
+				<image resource="scrp_search_clear"/>
+				<actions>
+					<action function="set">tw_scrp_filter=</action>
 				</actions>
 			</button>
 {type_action}
@@ -309,6 +335,11 @@ for label, conds, act in variants:
     chips_xml += chip(COLX[slot % 2], ROWY + (slot // 2) * 140, CW, CH, label, act, conds, icon)
 for label, conds, act, slot, icon in new:
     chips_xml += chip(COLX[slot % 2], ROWY + (slot // 2) * 140, CW, CH, label, act, conds, icon)
+if CPP:   # the patched file list filters itself and its rows are tappable
+    SEARCH_ENTER = '<action function="set">tw_scrp_filter=%tw_scrp_query%</action>\n\t\t\t\t\t<action function="page">filemanagerlist</action>'
+else:     # stock file list: fall back to find + ls output in the console
+    SEARCH_ENTER = ('<action function="set">tw_fm_text1=Search: %tw_scrp_query%</action>\n\t\t\t\t\t'
+                    '<action function="set">tw_operation_state=0</action>\n\t\t\t\t\t<action function="page">scrp_fm_search_run</action>')
 fm_opt = f'''<page name="filemanageroptions">
 			<template name="page"/>
 			<text style="text_l">
@@ -363,9 +394,7 @@ fm_opt = f'''<page name="filemanageroptions">
 				<data name="tw_scrp_query"/>
 				<restrict minlen="1" maxlen="64"/>
 				<actions>
-					<action function="set">tw_fm_text1=Search: %tw_scrp_query%</action>
-					<action function="set">tw_operation_state=0</action>
-					<action function="page">scrp_fm_search_run</action>
+					{SEARCH_ENTER}
 				</actions>
 			</input>
 			<fill color="%gold_color%">
@@ -430,6 +459,12 @@ md.ellipse((30 * S2, 28 * S2, 74 * S2, 72 * S2), outline=lc, width=8 * S2 // 2)
 md.line((68 * S2, 68 * S2, 90 * S2, 90 * S2), fill=lc, width=9 * S2)
 md.ellipse((86 * S2 - 4 * S2, 86 * S2 - 4 * S2, 90 * S2 + 4 * S2 + 1, 90 * S2 + 4 * S2 + 1), fill=lc)
 mg.resize((120, 120), Image.LANCZOS).save(os.path.join(IMG, 'search.png'), optimize=True)
+# 3c) clear-search (X) icon, same disc as the magnifier
+cl = Image.new('RGBA', (sz, sz), (0, 0, 0, 0)); cd = ImageDraw.Draw(cl)
+cd.ellipse((0, 0, sz - 1, sz - 1), fill=(0, 0, 0, 70))
+cd.line((38 * S2, 38 * S2, 82 * S2, 82 * S2), fill=lc, width=9 * S2)
+cd.line((82 * S2, 38 * S2, 38 * S2, 82 * S2), fill=lc, width=9 * S2)
+cl.resize((120, 120), Image.LANCZOS).save(os.path.join(IMG, 'search_clear.png'), optimize=True)
 # 4) file list icons (from the generated icon set) and the folder FAB
 for src, dst in (('ic_folder.png', 'folder.png'), ('ic_file.png', 'file.png')):
     Image.open(os.path.join(IMG, src)).convert('RGBA').save(os.path.join(IMG, dst), optimize=True)

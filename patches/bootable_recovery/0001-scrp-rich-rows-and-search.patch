@@ -1,0 +1,385 @@
+diff --git a/gui/fileselector.cpp b/gui/fileselector.cpp
+index 5835e90..7bedfbe 100644
+--- a/gui/fileselector.cpp
++++ b/gui/fileselector.cpp
+@@ -20,6 +20,9 @@
+ #include <sys/stat.h>
+ #include <dirent.h>
+ #include <algorithm>
++#include <stdio.h>
++#include <time.h>
++#include <ctype.h>
+ #ifdef __ANDROID_API_M__
+ #include <vector>
+ #ifdef __ANDROID_API_N__
+@@ -42,12 +45,70 @@ extern "C" {
+ 
+ int GUIFileSelector::mSortOrder = 0;
+ 
++// ---- SCRP helpers -------------------------------------------------------------------------
++static std::string scrp_lower(const std::string& in)
++{
++	std::string out = in;
++	for (size_t i = 0; i < out.size(); i++)
++		out[i] = (char)tolower((unsigned char)out[i]);
++	return out;
++}
++
++static std::string scrp_format_size(off_t size)
++{
++	char buf[48];
++	double v = (double)size;
++	if (size < 1024)
++		snprintf(buf, sizeof(buf), "%lld B", (long long)size);
++	else if (size < 1024 * 1024)
++		snprintf(buf, sizeof(buf), "%.1f KB", v / 1024.0);
++	else if (size < 1024LL * 1024 * 1024)
++		snprintf(buf, sizeof(buf), "%.1f MB", v / (1024.0 * 1024.0));
++	else
++		snprintf(buf, sizeof(buf), "%.2f GB", v / (1024.0 * 1024.0 * 1024.0));
++	return buf;
++}
++
++static std::string scrp_format_date(time_t t)
++{
++	char buf[48];
++	struct tm tmv;
++	if (localtime_r(&t, &tmv) == NULL)
++		return "";
++	strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tmv);
++	return buf;
++}
++
++// upper-case extension without the dot (max 4 chars), or "" when there is none
++static std::string scrp_extension(const std::string& name)
++{
++	size_t slash = name.find_last_of('/');
++	std::string base = (slash == std::string::npos) ? name : name.substr(slash + 1);
++	size_t dot = base.find_last_of('.');
++	if (dot == std::string::npos || dot == 0 || dot + 1 >= base.size())
++		return "";
++	std::string ext = base.substr(dot + 1);
++	if (ext.size() > 4)
++		return "";
++	for (size_t i = 0; i < ext.size(); i++)
++		ext[i] = (char)toupper((unsigned char)ext[i]);
++	return ext;
++}
++
+ GUIFileSelector::GUIFileSelector(xml_node<>* node) : GUIScrollList(node)
+ {
+ 	xml_attribute<>* attr;
+ 	xml_node<>* child;
+ 
+ 	mFolderIcon = mFileIcon = NULL;
++	mRowInfo = false;
++	mInfoFont = NULL;
++	mInfoFontHeight = 0;
++	mInfoColor = COLOR(154, 154, 154, 255);
++	mBadgeBgColor = COLOR(255, 201, 77, 255);
++	mBadgeFgColor = COLOR(26, 26, 26, 255);
++	mBadgeArchiveColor = COLOR(208, 58, 34, 255);
++	mBadgeApkColor = COLOR(61, 163, 93, 255);
+ 	mShowFolders = mShowFiles = mShowNavFolders = 1;
+ 	mUpdate = 0;
+ 	mPathVar = "cwd";
+@@ -137,6 +198,33 @@ GUIFileSelector::GUIFileSelector(xml_node<>* node) : GUIScrollList(node)
+ 		iconWidth = mFileIcon->GetWidth();
+ 		iconHeight = mFileIcon->GetHeight();
+ 	}
++	// SCRP: optional second line (size | date) and type badge
++	child = FindNode(node, "rowinfo");
++	if (child) {
++		mRowInfo = true;
++		mInfoColor = LoadAttrColor(child, "color", mInfoColor);
++		mBadgeBgColor = LoadAttrColor(child, "badge", mBadgeBgColor);
++		mBadgeFgColor = LoadAttrColor(child, "badgetext", mBadgeFgColor);
++		mBadgeArchiveColor = LoadAttrColor(child, "archive", mBadgeArchiveColor);
++		mBadgeApkColor = LoadAttrColor(child, "apk", mBadgeApkColor);
++		mInfoFont = LoadAttrFont(child, "font");
++		if (!mInfoFont || !mInfoFont->GetResource())
++			mInfoFont = mFont;
++		if (mInfoFont && mInfoFont->GetResource())
++			mInfoFontHeight = mInfoFont->GetHeight();
++		// make the rows tall enough for two lines
++		iconHeight = std::max(iconHeight, mFontHeight + mInfoFontHeight + 6);
++	}
++
++	// SCRP: optional name search, the text lives in a data manager variable
++	child = FindNode(node, "search");
++	if (child && (attr = child->first_attribute("name"))) {
++		mFilterVar = attr->value();
++		std::string filterValue;
++		DataManager::GetValue(mFilterVar, filterValue);
++		SetFilter(filterValue);
++	}
++
+ 	SetMaxIconSize(iconWidth, iconHeight);
+ 
+ 	// Fetch the file/folder list
+@@ -185,6 +273,18 @@ int GUIFileSelector::NotifyVarChange(const std::string& varName, const std::stri
+ 	if (varName.empty()) {
+ 		// Always clear the data variable so we know to use it
+ 		DataManager::SetValue(mVariable, "");
++		if (!mFilterVar.empty()) {
++			std::string filterValue;
++			DataManager::GetValue(mFilterVar, filterValue);
++			SetFilter(filterValue);
++		}
++	}
++	if (!mFilterVar.empty() && varName == mFilterVar) {
++		SetFilter(value);
++		SetVisibleListLocation(0);
++		updateFileList = true;
++		mUpdate = 1;
++		return 0;
+ 	}
+ 	if (varName == mPathVar || varName == mSortVariable) {
+ 		if (varName == mSortVariable) {
+@@ -202,6 +302,87 @@ int GUIFileSelector::NotifyVarChange(const std::string& varName, const std::stri
+ 	return 0;
+ }
+ 
++void GUIFileSelector::SetFilter(const std::string& value)
++{
++	mFilter = scrp_lower(value);
++	// let the theme know whether a search is active (the XML shows/hides the clear button with it)
++	if (!mFilterVar.empty())
++		DataManager::SetValue("tw_scrp_searching", mFilter.empty() ? 0 : 1);
++}
++
++// Recursive, case-insensitive name search below base/rel. Matches are added to the folder/file
++// lists with their path relative to base, so selecting one can navigate straight to it.
++int GUIFileSelector::SearchTree(const std::string& base, const std::string& rel, int depth, int& visited)
++{
++	std::string dirpath = rel.empty() ? base : ((base == "/") ? base + rel : base + "/" + rel);
++	DIR* dir = opendir(dirpath.c_str());
++	if (dir == NULL)
++		return 0;
++
++	struct dirent* ent;
++	while ((ent = readdir(dir)) != NULL) {
++		if (mFolderList.size() + mFileList.size() >= 2000 || visited >= 30000)
++			break;
++		std::string name = ent->d_name;
++		if (name == "." || name == "..")
++			continue;
++		visited++;
++
++		std::string relpath = rel.empty() ? name : rel + "/" + name;
++		std::string full = (dirpath == "/") ? "/" + name : dirpath + "/" + name;
++		unsigned char type = ent->d_type;
++		struct stat st;
++		if (type == DT_UNKNOWN) {
++			if (lstat(full.c_str(), &st) == 0) {
++				if (S_ISDIR(st.st_mode))
++					type = DT_DIR;
++				else if (S_ISLNK(st.st_mode))
++					type = DT_LNK;
++				else if (S_ISREG(st.st_mode))
++					type = DT_REG;
++				else if (S_ISBLK(st.st_mode))
++					type = DT_BLK;
++			}
++		}
++		bool isDir = (type == DT_DIR);
++
++		// do not wander into pseudo filesystems when searching from /
++		if (isDir && rel.empty() && base == "/" && (name == "proc" || name == "sys" || name == "dev"))
++			continue;
++
++		if (scrp_lower(name).find(mFilter) != std::string::npos) {
++			FileData data;
++			data.fileName = relpath;
++			data.fileType = type;
++			data.protection = 0;
++			data.userId = 0;
++			data.groupId = 0;
++			data.fileSize = 0;
++			data.lastAccess = 0;
++			data.lastModified = 0;
++			data.lastStatChange = 0;
++			if (stat(full.c_str(), &st) == 0) {
++				data.protection = st.st_mode;
++				data.userId = st.st_uid;
++				data.groupId = st.st_gid;
++				data.fileSize = st.st_size;
++				data.lastAccess = st.st_atime;
++				data.lastModified = st.st_mtime;
++				data.lastStatChange = st.st_ctime;
++			}
++			if (isDir)
++				mFolderList.push_back(data);
++			else if (type == DT_REG || type == DT_LNK || type == DT_BLK)
++				mFileList.push_back(data);
++		}
++
++		if (isDir && depth < 12)
++			SearchTree(base, relpath, depth + 1, visited);
++	}
++	closedir(dir);
++	return 0;
++}
++
+ bool GUIFileSelector::fileSort(FileData d1, FileData d2)
+ {
+ 	if (d1.fileName == ".")
+@@ -265,6 +446,16 @@ int GUIFileSelector::GetFileList(const std::string folder)
+ 		return -1;
+ 	}
+ 
++	if (FilterActive()) {
++		// SCRP: search mode - list every match below this folder instead of the folder contents
++		closedir(d);
++		int visited = 0;
++		SearchTree(folder, "", 0, visited);
++		std::sort(mFolderList.begin(), mFolderList.end(), fileSort);
++		std::sort(mFileList.begin(), mFileList.end(), fileSort);
++		return 0;
++	}
++
+ 	while ((de = readdir(d)) != NULL) {
+ 		FileData data;
+ 		bool match = false;
+@@ -382,18 +573,83 @@ void GUIFileSelector::RenderItem(size_t itemindex, int yPos, bool selected)
+ 
+ 	ImageResource* icon;
+ 	std::string text;
++	const FileData* fd;
++	bool isFolder = itemindex < folderSize;
+ 
+-	if (itemindex < folderSize) {
+-		text = mFolderList.at(itemindex).fileName;
++	if (isFolder) {
++		fd = &mFolderList.at(itemindex);
++		text = fd->fileName;
+ 		icon = mFolderIcon;
+ 		if (text == "..")
+ 			text = gui_lookup("up_a_level", "(Up A Level)");
+ 	} else {
+-		text = mFileList.at(itemindex - folderSize).fileName;
++		fd = &mFileList.at(itemindex - folderSize);
++		text = fd->fileName;
+ 		icon = mFileIcon;
+ 	}
+ 
+-	RenderStdItem(yPos, selected, icon, text.c_str());
++	if (!mRowInfo || fd->fileName == ".." || !mFont || !mFont->GetResource()) {
++		RenderStdItem(yPos, selected, icon, text.c_str());
++		return;
++	}
++
++	// ---- SCRP rich row: icon | name + "size | date" | type badge
++	if (hasHighlightColor && selected) {
++		gr_color(mHighlightColor.red, mHighlightColor.green, mHighlightColor.blue, mHighlightColor.alpha);
++		gr_fill(mRenderX, yPos, mRenderW, actualItemHeight);
++	}
++
++	int rowH = actualItemHeight - mSeparatorH;
++	if (icon && icon->GetResource()) {
++		int iconH = icon->GetHeight();
++		int iconW = icon->GetWidth();
++		int iconY = yPos + (rowH - iconH) / 2;
++		int iconX = mRenderX + (maxIconWidth - iconW) / 2;
++		gr_blit(icon->GetResource(), 0, 0, iconW, iconH, iconX, iconY);
++	}
++
++	void* infoFont = (mInfoFont && mInfoFont->GetResource()) ? mInfoFont->GetResource() : mFont->GetResource();
++	int infoH = mInfoFontHeight ? mInfoFontHeight : mFontHeight;
++	int contentH = mFontHeight + infoH + 2;
++	int top = yPos + (rowH - contentH) / 2;
++	int line1Y = top + mFontHeight / 2;
++	int line2Y = top + mFontHeight + 2 + infoH / 2;
++	int textX = mRenderX + maxIconWidth + 5;
++	int rightEdge = mRenderX + mRenderW - mFastScrollW - 10;
++
++	// type badge (files with a short extension)
++	std::string ext = isFolder ? std::string() : scrp_extension(fd->fileName);
++	int badgeW = 0, badgeH = 0, badgePad = 8;
++	if (!ext.empty()) {
++		badgeW = twrpTruetype::gr_ttf_measureEx(ext.c_str(), infoFont) + 2 * badgePad;
++		badgeH = infoH + 4;
++		COLOR bg = mBadgeBgColor, fg = mBadgeFgColor;
++		if (ext == "ZIP" || ext == "TAR" || ext == "GZ" || ext == "7Z" || ext == "RAR" || ext == "XZ" || ext == "BZ2" || ext == "TGZ" || ext == "AB") {
++			bg = mBadgeArchiveColor;
++			fg = COLOR(240, 240, 240, 255);
++		} else if (ext == "APK") {
++			bg = mBadgeApkColor;
++			fg = COLOR(240, 240, 240, 255);
++		}
++		gr_color(bg.red, bg.green, bg.blue, bg.alpha);
++		gr_fill(rightEdge - badgeW, line1Y - badgeH / 2, badgeW, badgeH);
++		gr_color(fg.red, fg.green, fg.blue, fg.alpha);
++		gr_textEx_scaleW(rightEdge - badgeW + badgePad, line1Y, ext.c_str(), infoFont, badgeW, TEXT_ONLY_RIGHT, 0);
++	}
++
++	// name
++	if (selected)
++		gr_color(mFontHighlightColor.red, mFontHighlightColor.green, mFontHighlightColor.blue, mFontHighlightColor.alpha);
++	else
++		gr_color(mFontColor.red, mFontColor.green, mFontColor.blue, mFontColor.alpha);
++	int nameW = rightEdge - textX - (badgeW ? badgeW + 10 : 0);
++	gr_textEx_scaleW(textX, line1Y, text.c_str(), mFont->GetResource(), nameW, TEXT_ONLY_RIGHT, 0);
++
++	// "size | date" (folders: "Folder | date")
++	std::string info = isFolder ? std::string("Folder") : scrp_format_size(fd->fileSize);
++	info += " | " + scrp_format_date(fd->lastModified);
++	gr_color(mInfoColor.red, mInfoColor.green, mInfoColor.blue, mInfoColor.alpha);
++	gr_textEx_scaleW(textX, line2Y, info.c_str(), infoFont, rightEdge - textX, TEXT_ONLY_RIGHT, 0);
+ }
+ 
+ void GUIFileSelector::NotifySelect(size_t item_selected)
+@@ -401,6 +657,31 @@ void GUIFileSelector::NotifySelect(size_t item_selected)
+ 	size_t folderSize = mShowFolders ? mFolderList.size() : 0;
+ 	size_t fileSize = mShowFiles ? mFileList.size() : 0;
+ 
++	if (FilterActive() && item_selected < folderSize + fileSize) {
++		// SCRP: a search result was tapped - leave search mode and go to the real location
++		std::string cwd;
++		DataManager::GetValue(mPathVar, cwd);
++		bool isFolderItem = item_selected < folderSize;
++		std::string rel = isFolderItem ? mFolderList.at(item_selected).fileName : mFileList.at(item_selected - folderSize).fileName;
++		std::string abs = (cwd == "/") ? "/" + rel : cwd + "/" + rel;
++		size_t slash = abs.find_last_of('/');
++		std::string parent = (slash == std::string::npos || slash == 0) ? std::string("/") : abs.substr(0, slash);
++		std::string leaf = (slash == std::string::npos) ? abs : abs.substr(slash + 1);
++
++		DataManager::SetValue(mFilterVar, "");
++		if (isFolderItem) {
++			DataManager::SetValue(mPathVar, abs);
++		} else {
++			DataManager::SetValue(mPathVar, parent);
++			if (mSelection != "0")
++				DataManager::SetValue(mSelection, leaf);
++			if (!mVariable.empty())
++				DataManager::SetValue(mVariable, abs);
++		}
++		mUpdate = 1;
++		return;
++	}
++
+ 	if (item_selected < folderSize + fileSize) {
+ 		// We've selected an item!
+ 		std::string str;
+diff --git a/gui/objects.hpp b/gui/objects.hpp
+index ae1eeff..473f88a 100755
+--- a/gui/objects.hpp
++++ b/gui/objects.hpp
+@@ -628,6 +628,17 @@ protected:
+ 	ImageResource* mFolderIcon;
+ 	ImageResource* mFileIcon;
+ 	bool updateFileList;
++
++	// SCRP: rich rows (name + "size | date" line + type badge) and name search
++	bool mRowInfo;               // enabled by an <rowinfo .../> child in the XML
++	FontResource* mInfoFont;     // font for the second line and the badge (defaults to the list font)
++	int mInfoFontHeight;
++	COLOR mInfoColor, mBadgeBgColor, mBadgeFgColor, mBadgeArchiveColor, mBadgeApkColor;
++	std::string mFilterVar;      // data manager variable with the search text, set by <search name="..."/>
++	std::string mFilter;         // lower-case copy of the search text; empty = no search
++	void SetFilter(const std::string& value);
++	bool FilterActive() const { return !mFilter.empty(); }
++	int SearchTree(const std::string& base, const std::string& rel, int depth, int& visited);
+ };
+ 
+ class GUIListBox : public GUIScrollList
