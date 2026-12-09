@@ -119,7 +119,8 @@ ui = rep(ui, '<variable name="accent_color" value="#0090CA"/>',
          '\t\t<variable name="tab_text_color" value="#F3E3DD"/>\n'
          '\t\t<variable name="tw_scrp_searching" value="0"/>\n'
          '\t\t<variable name="tw_scrp_filter" value=""/>\n'
-         '\t\t<variable name="tw_scrp_query" value=""/>')
+         '\t\t<variable name="tw_scrp_query" value=""/>\n'
+         '\t\t<variable name="partitionlisterror" value="0"/>')
 ui = rep(ui, '<variable name="accent_color_semitransparent" value="#0090CA30"/>', '<variable name="accent_color_semitransparent" value="#D03A2230"/>')
 ui = rep(ui, '<variable name="highlight" value="#0090CA"/>', '<variable name="highlight" value="#D03A22"/>')
 ui = rep(ui, '<variable name="fileselector_linecolor" value="#555555"/>', '<variable name="fileselector_linecolor" value="#3A3A3A"/>')
@@ -135,6 +136,9 @@ ACT_ICONS = ('copy', 'move', 'rename', 'delete', 'chmod', 'perms', 'checksum', '
 for a in ACT_ICONS:
     imgs += f'\t\t<image name="scrp_act_{a}" filename="act_{a}" retainaspect="1"/>\n'
 imgs += '\t\t<image name="scrp_search" filename="search" retainaspect="1"/>\n'
+imgs += '\t\t<image name="scrp_check_on" filename="scrp_check_on" retainaspect="1"/>\n'
+imgs += '\t\t<image name="scrp_check_off" filename="scrp_check_off" retainaspect="1"/>\n'
+imgs += '\t\t<image name="scrp_ic_warning" filename="ic_warning" retainaspect="1"/>\n'
 imgs += '\t\t<image name="scrp_search_clear" filename="search_clear" retainaspect="1"/>\n'
 ui = rep(ui, '<image name="logo" filename="logo" retainaspect="1"/>\n', imgs)
 hdr = '''<fill color="%accent_color%">
@@ -419,6 +423,106 @@ fm_opt = f'''<page name="filemanageroptions">
 		{run_page('scrp_fm_search_run', 'find "%tw_file_location1%" -iname "*%tw_scrp_query%*" -exec ls -ldh {} + 2&gt;/dev/null | head -n 300', 'filemanagerlist')}'''
 i, j = page_span(pt, 'filemanageroptions'); pt = pt[:i] + fm_opt + pt[j:]
 
+
+# ---- partition list style: gold check boxes everywhere (backup/restore/mount lists too)
+i = pt.index('<style name="partitionlist">'); j = pt.index('</style>', i)
+blk = rep(pt[i:j], '<icon selected="checkbox_true" unselected="checkbox_false"/>', '<icon selected="scrp_check_on" unselected="scrp_check_off"/>')
+pt = pt[:i] + blk + pt[j:]
+
+VARS = dict(re.findall(r'<variable name="(\w+)" value="(-?\d+)"/>', ui))
+def rowv(n): return int(VARS[n])
+
+# ---- advancedwipe (SCRP): warning banner, checkbox list, chips, slider, tab bar
+adv_old = stock_page('advancedwipe')
+repair_actions = re.search(r'<button style="main_button_half_height_full_width">.*?(<actions>.*?</actions>)', adv_old, re.S).group(1)
+slider_actions = re.search(r'<slider>.*?(<actions>.*?</actions>)', adv_old, re.S).group(1)
+adv_new = f"""<page name="advancedwipe">
+			<template name="page"/>
+			<action>
+				<action function="set">tw_wipe_list=</action>
+			</action>
+			<text style="text_l">
+				<placement x="%col1_x_header%" y="%row3_header_y%"/>
+				<text>Advanced Wipe</text>
+			</text>
+			<text style="text_m">
+				<condition var1="partitionlisterror" var2="0"/>
+				<placement x="%col1_x_header%" y="%row4_header_y%"/>
+				<text>Select partitions to wipe</text>
+			</text>
+			<text style="text_m_fail">
+				<condition var1="partitionlisterror" var2="1"/>
+				<placement x="%col1_x_header%" y="%row4_header_y%"/>
+				<text>Invalid partition selection</text>
+			</text>
+			<fill color="%accent_color%">
+				<placement x="36" y="276" w="1008" h="128"/>
+			</fill>
+			<fill color="#3A1511">
+				<placement x="39" y="279" w="1002" h="122"/>
+			</fill>
+			<image>
+				<image resource="scrp_ic_warning"/>
+				<placement x="104" y="340" placement="4"/>
+			</image>
+			<text color="%gold_color%">
+				<font resource="font_m"/>
+				<placement x="172" y="292"/>
+				<text>WARNING</text>
+			</text>
+			<text color="%text_color%">
+				<font resource="font_s"/>
+				<placement x="172" y="342"/>
+				<text>Selected partitions will be permanently wiped</text>
+			</text>
+			<partitionlist>
+				<placement x="%indent%" y="416" w="%content_width%" h="900"/>
+				<data name="tw_wipe_list"/>
+				<listtype name="wipe"/>
+				<rowinfo font="font_s" color="#9A9A9A" dim="#6E6E6E"/>
+			</partitionlist>
+{chip(36, 1330, 620, 90, 'Repair or Change File System', repair_actions)}
+{chip(672, 1330, 372, 90, 'Format Data', '<action function="page">formatdata</action>', ['<condition var1="tw_has_data_media" var2="1"/>'])}
+			<slider>
+				<placement x="%center_x%" y="1418" placement="5"/>
+				<text>Swipe to Wipe</text>
+				{slider_actions}
+			</slider>
+			<action>
+				<touch key="home"/>
+				<action function="page">main</action>
+			</action>
+			<action>
+				<touch key="back"/>
+				<action function="page">main</action>
+			</action>
+			<template name="scrp_tabs_wipe"/>
+		</page>"""
+i, j = page_span(pt, 'advancedwipe'); pt = pt[:i] + adv_new + pt[j:]
+
+# ---- formatdata: red warning card behind the stock text rows, gold input underline
+fd = stock_page('formatdata')
+fd2 = rep(fd, '<template name="page"/>', f"""<template name="page"/>
+			<fill color="%accent_color%">
+				<placement x="36" y="{rowv('row2_y')-24}" w="1008" h="{rowv('row6_y')-rowv('row2_y')+112}"/>
+			</fill>
+			<fill color="#3A1511">
+				<placement x="39" y="{rowv('row2_y')-21}" w="1002" h="{rowv('row6_y')-rowv('row2_y')+106}"/>
+			</fill>""")
+fd2 = rep(fd2, '<fill color="%accent_color%">\n\t\t\t\t<placement x="%indent%" y="row11_y"', '<fill color="%gold_color%">\n\t\t\t\t<placement x="%indent%" y="row11_y"')
+i, j = page_span(pt, 'formatdata'); pt = pt[:i] + fd2 + pt[j:]
+
+# ---- partitionoptions (Repair or Change File System): info card behind the stock rows
+po = stock_page('partitionoptions')
+po2 = rep(po, '<template name="page"/>', f"""<template name="page"/>
+			<fill color="%gold_color%">
+				<placement x="36" y="{rowv('row2_y')-24}" w="1008" h="{rowv('row9_y')-rowv('row2_y')+112}"/>
+			</fill>
+			<fill color="#2A2A2A">
+				<placement x="39" y="{rowv('row2_y')-21}" w="1002" h="{rowv('row9_y')-rowv('row2_y')+106}"/>
+			</fill>""")
+i, j = page_span(pt, 'partitionoptions'); pt = pt[:i] + po2 + pt[j:]
+
 # ============================================================ write
 os.makedirs(os.path.join(OUT, 'images'), exist_ok=True)
 open(os.path.join(OUT, 'ui.xml'), 'w', encoding='utf-8').write(ui)
@@ -474,4 +578,33 @@ if ICONS:
     dd.ellipse((108 * 4 - 84 * 4, 96 * 4 - 84 * 4, 108 * 4 + 84 * 4, 96 * 4 + 84 * 4), fill=gold)
     fab = big.resize((216, 192), Image.LANCZOS); fab.alpha_composite(ic, (108 - 46, 96 - 46))
     fab.save(os.path.join(IMG, 'fab_selectfolder.png'), optimize=True)
+
+# 5) SCRP buttons, sliders and check boxes (same canvas sizes as the stock images they replace)
+def rrect(size, box, radius, fill, outline=None, width=0, S=4):
+    W, H = size
+    im = Image.new('RGBA', (W * S, H * S), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
+    x0, y0, x1, y1 = [v * S for v in box]
+    d.rounded_rectangle((x0, y0, x1 - 1, y1 - 1), radius * S, fill=fill, outline=outline, width=width * S)
+    return im
+def save(im, name, size):
+    im.resize(size, Image.LANCZOS).save(os.path.join(IMG, name + '.png'), optimize=True)
+
+G = (255, 201, 77, 255)
+for name, size, box in (('main_button_half_height', (504, 192), (36, 32, 468, 160)),
+                        ('main_button_half_height_full_width', (1008, 192), (36, 32, 972, 160)),
+                        ('main_button', (504, 288), (36, 32, 468, 256))):
+    save(rrect(size, box, 26, (46, 46, 46, 255), G, 4), name, size)
+save(rrect((936, 192), (0, 32, 936, 160), 64, (74, 26, 20, 255), G, 4), 'slider', (936, 192))
+save(rrect((936, 192), (0, 32, 936, 160), 64, (208, 58, 34, 255), G, 4), 'slider_used', (936, 192))
+th = rrect((288, 192), (0, 32, 288, 160), 64, G)
+td = ImageDraw.Draw(th)
+for ox in (0, 40):
+    td.line([((108 + ox) * 4, 72 * 4), ((144 + ox) * 4, 96 * 4), ((108 + ox) * 4, 120 * 4)], fill=(26, 26, 26, 255), width=14 * 4, joint='curve')
+save(th, 'slider_touch', (288, 192))
+on = rrect((84, 84), (4, 4, 80, 80), 16, G)
+od = ImageDraw.Draw(on)
+od.line([(26 * 4, 26 * 4), (58 * 4, 58 * 4)], fill=(26, 26, 26, 255), width=9 * 4)
+od.line([(58 * 4, 26 * 4), (26 * 4, 58 * 4)], fill=(26, 26, 26, 255), width=9 * 4)
+save(on, 'scrp_check_on', (84, 84))
+save(rrect((84, 84), (6, 6, 78, 78), 16, (0, 0, 0, 0), G, 5), 'scrp_check_off', (84, 84))
 print(f'theme patched -> {OUT} ({recolored} stock images recolored)')

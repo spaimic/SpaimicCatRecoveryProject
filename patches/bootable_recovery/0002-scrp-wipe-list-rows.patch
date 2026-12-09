@@ -1,0 +1,197 @@
+diff --git a/gui/objects.hpp b/gui/objects.hpp
+index 473f88a..78167a1 100755
+--- a/gui/objects.hpp
++++ b/gui/objects.hpp
+@@ -718,6 +718,13 @@ protected:
+ 	ImageResource* mIconSelected;
+ 	ImageResource* mIconUnselected;
+ 	bool updateList;
++
++	// SCRP: rich rows (name + right-aligned "size | file system") and an ordered, whitelisted wipe list
++	bool mRowInfo;               // enabled by a <rowinfo .../> child in the XML
++	FontResource* mInfoFont;
++	COLOR mInfoColor, mDimColor;
++	void ScrpArrangeWipeList();
++	std::string ScrpDetail(const PartitionList& item, bool* dim);
+ };
+ 
+ class GUITextBox : public GUIScrollList
+diff --git a/gui/partitionlist.cpp b/gui/partitionlist.cpp
+index 406dbbb..fd78cba 100755
+--- a/gui/partitionlist.cpp
++++ b/gui/partitionlist.cpp
+@@ -29,6 +29,36 @@ extern "C" {
+ #include "objects.hpp"
+ #include "../data.hpp"
+ #include "../partitions.hpp"
++#include <stdio.h>
++#include <algorithm>
++
++// ---- SCRP helpers -------------------------------------------------------------------------
++// Order of the Advanced Wipe list. Anything not listed here (EFS, modem, boot, recovery, ...) is
++// never offered for wiping, even if a device tree flags it as wipeable in the GUI.
++static int scrp_wipe_rank(const std::string& mp)
++{
++	if (mp == "DALVIK") return 0;
++	if (mp == "/cache") return 1;
++	if (mp == "/data") return 2;
++	if (mp == "INTERNAL") return 3;
++	if (mp == "/system" || mp == "/system_root") return 4;
++	if (mp == "/vendor") return 5;
++	if (mp == "/product") return 6;
++	if (mp == "/external_sd") return 7;
++	if (mp == "/usb-otg" || mp == "/usb_otg" || mp == "/usbotg") return 8;
++	return -1;
++}
++
++static std::string scrp_size_text(unsigned long long bytes)
++{
++	char buf[48];
++	double v = (double)bytes;
++	if (bytes < 1024ULL * 1024ULL * 1024ULL)
++		snprintf(buf, sizeof(buf), "%.2f MB", v / (1024.0 * 1024.0));
++	else
++		snprintf(buf, sizeof(buf), "%.2f GB", v / (1024.0 * 1024.0 * 1024.0));
++	return buf;
++}
+ 
+ GUIPartitionList::GUIPartitionList(xml_node<>* node) : GUIScrollList(node)
+ {
+@@ -38,6 +68,20 @@ GUIPartitionList::GUIPartitionList(xml_node<>* node) : GUIScrollList(node)
+ 	mIconSelected = mIconUnselected = NULL;
+ 	mUpdate = 0;
+ 	updateList = false;
++	mRowInfo = false;
++	mInfoFont = NULL;
++	mInfoColor = COLOR(154, 154, 154, 255);
++	mDimColor = COLOR(110, 110, 110, 255);
++
++	child = FindNode(node, "rowinfo");
++	if (child) {
++		mRowInfo = true;
++		mInfoColor = LoadAttrColor(child, "color", mInfoColor);
++		mDimColor = LoadAttrColor(child, "dim", mDimColor);
++		mInfoFont = LoadAttrFont(child, "font");
++		if (!mInfoFont || !mInfoFont->GetResource())
++			mInfoFont = mFont;
++	}
+ 
+ 	child = FindNode(node, "icon");
+ 	if (child)
+@@ -113,6 +157,8 @@ int GUIPartitionList::Update(void)
+ 		// partitions were backed up
+ 		mList.clear();
+ 		PartitionManager.Get_Partition_List(ListType, &mList);
++		if (mRowInfo && ListType == "wipe")
++			ScrpArrangeWipeList();
+ 		SetVisibleListLocation(0);
+ 		updateList = false;
+ 		mUpdate = 1;
+@@ -207,6 +253,60 @@ size_t GUIPartitionList::GetItemCount()
+ 	return mList.size();
+ }
+ 
++// SCRP: keep only the whitelisted partitions, in a fixed order, with friendlier names
++void GUIPartitionList::ScrpArrangeWipeList()
++{
++	std::vector<PartitionList> arranged;
++	for (int rank = 0; rank <= 8; rank++) {
++		for (size_t i = 0; i < mList.size(); i++) {
++			if (scrp_wipe_rank(mList.at(i).Mount_Point) != rank)
++				continue;
++			PartitionList item = mList.at(i);
++			if (rank == 7)
++				item.Display_Name = "Micro SD card";
++			else if (rank == 8)
++				item.Display_Name = "USB OTG";
++			arranged.push_back(item);
++		}
++	}
++	mList = arranged;
++}
++
++// SCRP: text shown on the right of a row, e.g. "32.00 GB \xe2\x80\xa2 f2fs"
++std::string GUIPartitionList::ScrpDetail(const PartitionList& item, bool* dim)
++{
++	*dim = false;
++	const std::string& mp = item.Mount_Point;
++	std::string lookup = mp;
++	if (mp == "DALVIK")
++		lookup = "/cache";
++	else if (mp == "INTERNAL")
++		lookup = "/data";
++
++	TWPartition* part = PartitionManager.Find_Partition_By_Path(lookup);
++	std::string fs;
++	if (part)
++		fs = part->Current_File_System.empty() ? part->Fstab_File_System : part->Current_File_System;
++	const std::string dot = " \xe2\x80\xa2 ";
++
++	if (mp == "DALVIK")
++		return fs.empty() ? std::string("Cache") : "Cache" + dot + fs;
++	if (mp == "INTERNAL")
++		return fs.empty() ? std::string("Media files") : "Media files" + dot + fs;
++	if (!part) {
++		*dim = true;
++		return "Not available";
++	}
++	if (!part->Is_Present) {
++		*dim = true;
++		return "Not inserted";
++	}
++	std::string text = scrp_size_text(part->Size);
++	if (!fs.empty())
++		text += dot + fs;
++	return text;
++}
++
+ void GUIPartitionList::RenderItem(size_t itemindex, int yPos, bool selected)
+ {
+ 	// note: the "selected" parameter above is for the currently touched item
+@@ -214,7 +314,45 @@ void GUIPartitionList::RenderItem(size_t itemindex, int yPos, bool selected)
+ 	ImageResource* icon = mList.at(itemindex).selected ? mIconSelected : mIconUnselected;
+ 	const std::string& text = mList.at(itemindex).Display_Name;
+ 
+-	RenderStdItem(yPos, selected, icon, text.c_str());
++	if (!mRowInfo || !mFont || !mFont->GetResource()) {
++		RenderStdItem(yPos, selected, icon, text.c_str());
++		return;
++	}
++
++	// ---- SCRP row: checkbox | name .......... size | file system
++	if (hasHighlightColor && selected) {
++		gr_color(mHighlightColor.red, mHighlightColor.green, mHighlightColor.blue, mHighlightColor.alpha);
++		gr_fill(mRenderX, yPos, mRenderW, actualItemHeight);
++	}
++
++	int rowH = actualItemHeight - mSeparatorH;
++	if (icon && icon->GetResource()) {
++		int iconH = icon->GetHeight();
++		int iconW = icon->GetWidth();
++		int iconY = yPos + (rowH - iconH) / 2;
++		int iconX = mRenderX + (maxIconWidth - iconW) / 2;
++		gr_blit(icon->GetResource(), 0, 0, iconW, iconH, iconX, iconY);
++	}
++
++	void* infoFont = (mInfoFont && mInfoFont->GetResource()) ? mInfoFont->GetResource() : mFont->GetResource();
++	bool dim = false;
++	std::string detail = ScrpDetail(mList.at(itemindex), &dim);
++	int rightEdge = mRenderX + mRenderW - mFastScrollW - 10;
++	int detailW = detail.empty() ? 0 : twrpTruetype::gr_ttf_measureEx(detail.c_str(), infoFont);
++	int centerY = yPos + rowH / 2;
++	int textX = mRenderX + maxIconWidth + 15;
++
++	if (selected)
++		gr_color(mFontHighlightColor.red, mFontHighlightColor.green, mFontHighlightColor.blue, mFontHighlightColor.alpha);
++	else
++		gr_color(mFontColor.red, mFontColor.green, mFontColor.blue, mFontColor.alpha);
++	gr_textEx_scaleW(textX, centerY, text.c_str(), mFont->GetResource(), rightEdge - textX - detailW - 20, TEXT_ONLY_RIGHT, 0);
++
++	if (detailW > 0) {
++		const COLOR& c = dim ? mDimColor : mInfoColor;
++		gr_color(c.red, c.green, c.blue, c.alpha);
++		gr_textEx_scaleW(rightEdge - detailW, centerY, detail.c_str(), infoFont, detailW + 4, TEXT_ONLY_RIGHT, 0);
++	}
+ }
+ 
+ void GUIPartitionList::NotifySelect(size_t item_selected)
