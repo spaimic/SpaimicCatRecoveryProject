@@ -30,7 +30,7 @@ TAB_Y, TAB_H, TAB_W = 1602, 190, 216
 TABS = [
  ('filemanager', 'File', 'Manager', '<action function="page">filemanagerlist</action>'),
  ('wipe', 'Advanced', 'Wipe', '<actions>\n\t\t\t\t\t<action function="set">partitionlisterror=0</action>\n\t\t\t\t\t<action function="page">advancedwipe</action>\n\t\t\t\t</actions>'),
- ('backups', 'Backups', '', '<action function="page">backup</action>'),
+ ('backups', 'Backups', '', '<action function="page">restore</action>'),
  ('extra', 'Extra', 'Options', '<action function="page">advanced</action>'),
  ('settings', 'Settings', '', '<action function="page">settings</action>'),
 ]
@@ -77,14 +77,14 @@ def tabbar(active):
 			</button>''')
     return '\n'.join(x)
 
-def chip(x, y, w, h, label, act, conds=(), icon=None, font='font_s'):
+def chip(x, y, w, h, label, act, conds=(), icon=None, font='font_s', bg='%chip_bg_color%'):
     c = cond_xml(list(conds))
     cc = ('\n\t\t\t\t' + c) if c else ''
     out = f'''
 			<fill color="%gold_color%">{cc}
 				<placement x="{x}" y="{y}" w="{w}" h="{h}"/>
 			</fill>
-			<fill color="%chip_bg_color%">{cc}
+			<fill color="{bg}">{cc}
 				<placement x="{x+3}" y="{y+3}" w="{w-6}" h="{h-6}"/>
 			</fill>'''
     tx = x + w // 2; place = 'placement="5"'
@@ -120,7 +120,9 @@ ui = rep(ui, '<variable name="accent_color" value="#0090CA"/>',
          '\t\t<variable name="tw_scrp_searching" value="0"/>\n'
          '\t\t<variable name="tw_scrp_filter" value=""/>\n'
          '\t\t<variable name="tw_scrp_query" value=""/>\n'
-         '\t\t<variable name="partitionlisterror" value="0"/>')
+         '\t\t<variable name="partitionlisterror" value="0"/>\n'
+         '\t\t<variable name="tw_scrp_backup_count" value="0"/>\n'
+         '\t\t<variable name="tw_scrp_storage_text" value=""/>')
 ui = rep(ui, '<variable name="accent_color_semitransparent" value="#0090CA30"/>', '<variable name="accent_color_semitransparent" value="#D03A2230"/>')
 ui = rep(ui, '<variable name="highlight" value="#0090CA"/>', '<variable name="highlight" value="#D03A22"/>')
 ui = rep(ui, '<variable name="fileselector_linecolor" value="#555555"/>', '<variable name="fileselector_linecolor" value="#3A3A3A"/>')
@@ -139,6 +141,9 @@ imgs += '\t\t<image name="scrp_search" filename="search" retainaspect="1"/>\n'
 imgs += '\t\t<image name="scrp_check_on" filename="scrp_check_on" retainaspect="1"/>\n'
 imgs += '\t\t<image name="scrp_check_off" filename="scrp_check_off" retainaspect="1"/>\n'
 imgs += '\t\t<image name="scrp_ic_warning" filename="ic_warning" retainaspect="1"/>\n'
+imgs += '\t\t<image name="scrp_backup_icon" filename="ic_backup" retainaspect="1"/>\n'
+imgs += '\t\t<image name="scrp_ic_storage" filename="ic_storage" retainaspect="1"/>\n'
+imgs += '\t\t<image name="scrp_sad_cat" filename="sad_cat" retainaspect="1"/>\n'
 imgs += '\t\t<image name="scrp_search_clear" filename="search_clear" retainaspect="1"/>\n'
 ui = rep(ui, '<image name="logo" filename="logo" retainaspect="1"/>\n', imgs)
 hdr = '''<fill color="%accent_color%">
@@ -199,10 +204,9 @@ def main2():
 				<text>Click any menu at the bottom to start</text>
 			</text>
 ''']
-    for cx, label, act in ((60, 'Install', '<actions>\n\t\t\t\t\t<action function="queueclear"/>\n\t\t\t\t\t<action function="set">tw_selectimage=0</action>\n\t\t\t\t\t<action function="page">install</action>\n\t\t\t\t</actions>'),
-                           (390, 'Mount', '<action function="page">mount</action>'),
-                           (720, 'Reboot', '<action function="page">reboot</action>')):
-        x.append(chip(cx, 1430, 300, 96, label, act, font='font_m'))
+    for cx, label, act in ((140, 'Mount', '<action function="page">mount</action>'),
+                           (560, 'Reboot', '<action function="page">reboot</action>')):
+        x.append(chip(cx, 1430, 380, 96, label, act, font='font_m'))
     x.append('\n\t\t\t<template name="scrp_tabs_none"/>\n\t\t</page>')
     return ''.join(x)
 
@@ -523,6 +527,130 @@ po2 = rep(po, '<template name="page"/>', f"""<template name="page"/>
 			</fill>""")
 i, j = page_span(pt, 'partitionoptions'); pt = pt[:i] + po2 + pt[j:]
 
+
+# ---- bug fix: Back on Format Data returned to TWRP's "Factory Reset" page; go back to Advanced Wipe instead
+fd2 = rep(fd2, '<touch key="back"/>\n\t\t\t\t<action function="page">wipe</action>',
+          '<touch key="back"/>\n\t\t\t\t<actions>\n\t\t\t\t\t<action function="set">partitionlisterror=0</action>\n\t\t\t\t\t<action function="page">advancedwipe</action>\n\t\t\t\t</actions>')
+i, j = page_span(pt, 'formatdata'); pt = pt[:i] + fd2 + pt[j:]
+fc = stock_page('formatdata_confirm')
+fc2 = rep(fc, '<action function="set">tw_back=formatdata</action>', '<action function="set">tw_back=advancedwipe</action>')
+i, j = page_span(pt, 'formatdata_confirm'); pt = pt[:i] + fc2 + pt[j:]
+
+# ---- backup (new backup): Back returns to the Backups page
+bk = stock_page('backup')
+bk2 = rep(bk, '<touch key="back"/>\n\t\t\t\t<action function="page">main</action>', '<touch key="back"/>\n\t\t\t\t<action function="page">restore</action>')
+i, j = page_span(pt, 'backup'); pt = pt[:i] + bk2 + pt[j:]
+
+# ---- Backups landing page. It reuses the stock page name "restore" so every stock flow that
+#      returns to "restore" (restore_select, storage overlay, ...) lands here.
+rs_old = stock_page('restore')
+fbe = re.search(r'\t\t\t<action>\s*<conditions>\s*<condition var1="tw_is_fbe".*?</actions>\s*</action>', rs_old, re.S).group(0)
+crypto = re.search(r'\t\t\t<action>\s*<condition var1="tw_crypto_pwtype".*?</actions>\s*</action>', rs_old, re.S).group(0)
+modified_r = re.search(r'\t\t\t<action>\s*<condition var1="tw_restore" op="modified"/>.*?</actions>\s*</action>', rs_old, re.S).group(0)
+fsel_r = re.search(r'<fileselector>.*?</fileselector>', rs_old, re.S).group(0)
+fsel_r = re.sub(r'\s*<text>[^<]*</text>', '', fsel_r, count=1)
+fsel_r = rep(fsel_r, 'y="%row3_y%" w="%content_width%" h="%fileselector_install_height%"', 'y="416" w="%content_width%" h="880"')
+fsel_r = rep(fsel_r, '</fileselector>', """\t<icon folder="scrp_backup_icon" file="scrp_backup_icon"/>
+				<rowinfo font="font_s" color="#9A9A9A" badge="%gold_color%" badgetext="#1A1A1A" archive="%accent_color%" backup="1" countvar="tw_scrp_backup_count"/>
+			</fileselector>""")
+HAS = '<condition var1="tw_scrp_backup_count" op="&gt;" var2="0"/>'
+NONE = '<condition var1="tw_scrp_backup_count" var2="0"/>'
+select_storage = '<actions>\n\t\t\t\t\t<action function="set">tw_back=restore</action>\n\t\t\t\t\t<action function="overlay">select_storage</action>\n\t\t\t\t</actions>'
+new_backup = '<action function="page">backup</action>'
+rs_new = f"""<page name="restore">
+			<template name="page"/>
+{fbe}
+			<text style="text_l">
+				<placement x="%col1_x_header%" y="%row3_header_y%"/>
+				<text>Backups</text>
+			</text>
+			<text style="text_m">
+				<placement x="%col1_x_header%" y="%row4_header_y%"/>
+				<text>Manage or restore existing backups</text>
+			</text>
+			{fsel_r}
+			<fill color="%accent_color%">
+				{HAS}
+				<placement x="36" y="276" w="1008" h="124"/>
+			</fill>
+			<fill color="#3A1511">
+				{HAS}
+				<placement x="39" y="279" w="1002" h="118"/>
+			</fill>
+			<image>
+				{HAS}
+				<image resource="scrp_ic_storage"/>
+				<placement x="104" y="338" placement="4"/>
+			</image>
+			<text color="%text_color%">
+				{HAS}
+				<font resource="font_m"/>
+				<placement x="172" y="292"/>
+				<text>Storage: %tw_storage_display_name%</text>
+			</text>
+			<text color="#CFC3BD">
+				{HAS}
+				<font resource="font_s"/>
+				<placement x="172" y="344"/>
+				<text>%tw_scrp_storage_text%</text>
+			</text>
+			<fill color="#7A2E22">
+				{HAS}
+				<placement x="800" y="312" w="212" h="52"/>
+			</fill>
+			<text color="%text_color%">
+				<condition var1="tw_scrp_backup_count" var2="1"/>
+				<font resource="font_s"/>
+				<placement x="906" y="320" placement="5"/>
+				<text>1 Backup Found</text>
+			</text>
+			<text color="%text_color%">
+				<condition var1="tw_scrp_backup_count" op="&gt;" var2="1"/>
+				<font resource="font_s"/>
+				<placement x="906" y="320" placement="5"/>
+				<text>%tw_scrp_backup_count% Backups</text>
+			</text>
+			<image>
+				{NONE}
+				<image resource="scrp_sad_cat"/>
+				<placement x="540" y="640" placement="4"/>
+			</image>
+			<text color="%gold_color%">
+				{NONE}
+				<font resource="font_l"/>
+				<placement x="540" y="930" placement="5"/>
+				<text>Where are the backups?</text>
+			</text>
+			<text color="%text_color%">
+				{NONE}
+				<font resource="font_m"/>
+				<placement x="540" y="1010" placement="5"/>
+				<text>%tw_storage_display_name% (%tw_scrp_storage_text%)</text>
+			</text>
+{chip(190, 1100, 700, 120, 'Create New Backup', new_backup, [NONE], font='font_m', bg='%accent_color%')}
+{chip(330, 1250, 420, 84, 'Select Storage', select_storage, [NONE], bg='#5A1D16')}
+{chip(36, 1330, 492, 90, 'Select Storage', select_storage, [HAS], bg='#6E1D14')}
+{chip(552, 1330, 492, 90, 'New Backup', new_backup, [HAS], bg='#6E1D14')}
+			<text color="#CFC3BD">
+				{HAS}
+				<font resource="font_s"/>
+				<placement x="540" y="1450" placement="5"/>
+				<text>Tap a backup to restore, rename or delete it</text>
+			</text>
+{crypto}
+{modified_r}
+			<action>
+				<touch key="home"/>
+				<action function="page">main</action>
+			</action>
+			<action>
+				<touch key="back"/>
+				<action function="page">main</action>
+			</action>
+			<template name="scrp_tabs_backups"/>
+		</page>"""
+i, j = page_span(pt, 'restore'); pt = pt[:i] + rs_new + pt[j:]
+
 # ============================================================ write
 os.makedirs(os.path.join(OUT, 'images'), exist_ok=True)
 open(os.path.join(OUT, 'ui.xml'), 'w', encoding='utf-8').write(ui)
@@ -607,4 +735,14 @@ od.line([(26 * 4, 26 * 4), (58 * 4, 58 * 4)], fill=(26, 26, 26, 255), width=9 * 
 od.line([(58 * 4, 26 * 4), (26 * 4, 58 * 4)], fill=(26, 26, 26, 255), width=9 * 4)
 save(on, 'scrp_check_on', (84, 84))
 save(rrect((84, 84), (6, 6, 78, 78), 16, (0, 0, 0, 0), G, 5), 'scrp_check_off', (84, 84))
+
+# 6) sad cat for the empty Backups screen (source art with its own transparency, bottom edge faded)
+cat_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'art', 'sad_cat.png')
+if os.path.exists(cat_src):
+    cat = Image.open(cat_src).convert('RGBA'); ca = cat.getchannel('A'); cw, ch = cat.size
+    start = int(ch * 0.84); px = ca.load()
+    for yy in range(start, ch):
+        f = 1.0 - (yy - start) / float(ch - start)
+        for xx in range(cw): px[xx, yy] = int(px[xx, yy] * f)
+    cat.putalpha(ca); cat.save(os.path.join(IMG, 'sad_cat.png'), optimize=True)
 print(f'theme patched -> {OUT} ({recolored} stock images recolored)')

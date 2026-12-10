@@ -1,0 +1,217 @@
+diff --git a/data.cpp b/data.cpp
+index 96e4b5e..575b730 100755
+--- a/data.cpp
++++ b/data.cpp
+@@ -539,6 +539,13 @@ void DataManager::SetBackupFolder()
+ 		char free_space[255];
+ 		sprintf(free_space, "%llu", partition->Free / 1024 / 1024);
+ 		SetValue("tw_storage_free_size", free_space);
++		{
++			// SCRP: ready-made text for the Backups screen, e.g. "14.12 GB free of 32.00 GB"
++			char scrp_text[96];
++			snprintf(scrp_text, sizeof(scrp_text), "%.2f GB free of %.2f GB",
++				(double)partition->Free / 1073741824.0, (double)partition->Size / 1073741824.0);
++			SetValue("tw_scrp_storage_text", scrp_text);
++		}
+ 		string zip_path, zip_root, storage_path;
+ 		GetValue(TW_ZIP_LOCATION_VAR, zip_path);
+ 		if (partition->Has_Data_Media && !partition->Symlink_Mount_Point.empty())
+diff --git a/gui/fileselector.cpp b/gui/fileselector.cpp
+index 7bedfbe..673a232 100644
+--- a/gui/fileselector.cpp
++++ b/gui/fileselector.cpp
+@@ -102,6 +102,7 @@ GUIFileSelector::GUIFileSelector(xml_node<>* node) : GUIScrollList(node)
+ 
+ 	mFolderIcon = mFileIcon = NULL;
+ 	mRowInfo = false;
++	mBackupRows = false;
+ 	mInfoFont = NULL;
+ 	mInfoFontHeight = 0;
+ 	mInfoColor = COLOR(154, 154, 154, 255);
+@@ -214,6 +215,15 @@ GUIFileSelector::GUIFileSelector(xml_node<>* node) : GUIScrollList(node)
+ 			mInfoFontHeight = mInfoFont->GetHeight();
+ 		// make the rows tall enough for two lines
+ 		iconHeight = std::max(iconHeight, mFontHeight + mInfoFontHeight + 6);
++		// backup list: three lines per row, and the folder count goes to a variable
++		attr = child->first_attribute("backup");
++		if (attr && std::string(attr->value()) == "1") {
++			mBackupRows = true;
++			iconHeight = std::max(iconHeight, mFontHeight + 2 * mInfoFontHeight + 14);
++		}
++		attr = child->first_attribute("countvar");
++		if (attr)
++			mCountVar = attr->value();
+ 	}
+ 
+ 	// SCRP: optional name search, the text lives in a data manager variable
+@@ -383,6 +393,79 @@ int GUIFileSelector::SearchTree(const std::string& base, const std::string& rel,
+ 	return 0;
+ }
+ 
++// SCRP: read the folders of the list as TWRP backups: total size, partitions, file systems, checksums
++void GUIFileSelector::ScrpScanBackups(const std::string& folder)
++{
++	mBackupCache.clear();
++	for (size_t i = 0; i < mFolderList.size(); i++) {
++		const std::string& name = mFolderList.at(i).fileName;
++		if (name == "..")
++			continue;
++		std::string dirpath = (folder == "/") ? "/" + name : folder + "/" + name;
++		BackupInfo info;
++		info.size = 0;
++		info.dataFiles = 0;
++		info.hashFiles = 0;
++		std::vector<std::string> parts, systems;
++
++		DIR* dir = opendir(dirpath.c_str());
++		if (dir != NULL) {
++			struct dirent* ent;
++			while ((ent = readdir(dir)) != NULL) {
++				std::string fn = ent->d_name;
++				if (fn == "." || fn == "..")
++					continue;
++				struct stat st;
++				if (stat((dirpath + "/" + fn).c_str(), &st) != 0 || !S_ISREG(st.st_mode))
++					continue;
++				info.size += st.st_size;
++
++				bool isHash = (fn.size() > 5 && fn.compare(fn.size() - 5, 5, ".sha2") == 0) ||
++					(fn.size() > 4 && fn.compare(fn.size() - 4, 4, ".md5") == 0);
++				if (isHash) {
++					info.hashFiles++;
++					continue;
++				}
++				// data files are named like  system.ext4.win000  or  boot.emmc.win
++				size_t dot = fn.find('.');
++				size_t win = fn.find(".win");
++				if (dot == std::string::npos || win == std::string::npos || win < dot)
++					continue;
++				info.dataFiles++;
++				std::string part = fn.substr(0, dot);
++				std::string fsname = (win > dot) ? fn.substr(dot + 1, win - dot - 1) : "";
++				if (!part.empty() && std::find(parts.begin(), parts.end(), part) == parts.end())
++					parts.push_back(part);
++				if (!fsname.empty() && fsname != "emmc" && std::find(systems.begin(), systems.end(), fsname) == systems.end())
++					systems.push_back(fsname);
++			}
++			closedir(dir);
++		}
++
++		for (size_t k = 0; k < parts.size() && k < 5; k++) {
++			std::string nice = parts.at(k);
++			if (nice == "efs")
++				nice = "EFS";
++			else if (!nice.empty())
++				nice[0] = (char)toupper((unsigned char)nice[0]);
++			if (!info.parts.empty())
++				info.parts += ", ";
++			info.parts += nice;
++		}
++		if (parts.size() > 5) {
++			char more[24];
++			snprintf(more, sizeof(more), " +%d", (int)(parts.size() - 5));
++			info.parts += more;
++		}
++		for (size_t k = 0; k < systems.size(); k++) {
++			if (!info.fs.empty())
++				info.fs += "/";
++			info.fs += systems.at(k);
++		}
++		mBackupCache[name] = info;
++	}
++}
++
+ bool GUIFileSelector::fileSort(FileData d1, FileData d2)
+ {
+ 	if (d1.fileName == ".")
+@@ -544,6 +627,16 @@ int GUIFileSelector::GetFileList(const std::string folder)
+ 	std::sort(mFolderList.begin(), mFolderList.end(), fileSort);
+ 	std::sort(mFileList.begin(), mFileList.end(), fileSort);
+ 
++	if (mBackupRows)
++		ScrpScanBackups(folder);
++	if (!mCountVar.empty()) {
++		int folders = 0;
++		for (size_t i = 0; i < mFolderList.size(); i++)
++			if (mFolderList.at(i).fileName != "..")
++				folders++;
++		DataManager::SetValue(mCountVar, folders);
++	}
++
+ 	return 0;
+ }
+ 
+@@ -610,6 +703,50 @@ void GUIFileSelector::RenderItem(size_t itemindex, int yPos, bool selected)
+ 
+ 	void* infoFont = (mInfoFont && mInfoFont->GetResource()) ? mInfoFont->GetResource() : mFont->GetResource();
+ 	int infoH = mInfoFontHeight ? mInfoFontHeight : mFontHeight;
++
++	if (mBackupRows && isFolder) {
++		// ---- SCRP backup row: name / "Date | Size" / "partitions . fs" + checksum badge
++		std::map<std::string, BackupInfo>::const_iterator it = mBackupCache.find(fd->fileName);
++		int bContentH = mFontHeight + 2 * infoH + 8;
++		int bTop = yPos + (rowH - bContentH) / 2;
++		int l1 = bTop + mFontHeight / 2;
++		int l2 = bTop + mFontHeight + 4 + infoH / 2;
++		int l3 = bTop + mFontHeight + 8 + infoH + infoH / 2;
++		int bx = mRenderX + maxIconWidth + 5;
++		int bRight = mRenderX + mRenderW - mFastScrollW - 10;
++
++		if (selected)
++			gr_color(mFontHighlightColor.red, mFontHighlightColor.green, mFontHighlightColor.blue, mFontHighlightColor.alpha);
++		else
++			gr_color(mFontColor.red, mFontColor.green, mFontColor.blue, mFontColor.alpha);
++		gr_textEx_scaleW(bx, l1, text.c_str(), mFont->GetResource(), bRight - bx, TEXT_ONLY_RIGHT, 0);
++
++		std::string line2 = "Date: " + scrp_format_date(fd->lastModified);
++		if (it != mBackupCache.end())
++			line2 += " | Size: " + scrp_format_size((off_t)it->second.size);
++		gr_color(mInfoColor.red, mInfoColor.green, mInfoColor.blue, mInfoColor.alpha);
++		gr_textEx_scaleW(bx, l2, line2.c_str(), infoFont, bRight - bx, TEXT_ONLY_RIGHT, 0);
++
++		if (it != mBackupCache.end()) {
++			std::string line3 = it->second.parts.empty() ? std::string("No partition data") : it->second.parts;
++			if (!it->second.fs.empty())
++				line3 += " | " + it->second.fs;
++			bool hashed = it->second.dataFiles > 0 && it->second.hashFiles >= it->second.dataFiles;
++			std::string badge = hashed ? "Checksums OK" : "No checksums";
++			int bw = twrpTruetype::gr_ttf_measureEx(badge.c_str(), infoFont) + 16;
++			int bh = infoH + 4;
++			COLOR bg = hashed ? mBadgeBgColor : mBadgeArchiveColor;
++			COLOR fg = hashed ? mBadgeFgColor : COLOR(240, 240, 240, 255);
++			gr_color(bg.red, bg.green, bg.blue, bg.alpha);
++			gr_fill(bRight - bw, l3 - bh / 2, bw, bh);
++			gr_color(fg.red, fg.green, fg.blue, fg.alpha);
++			gr_textEx_scaleW(bRight - bw + 8, l3, badge.c_str(), infoFont, bw, TEXT_ONLY_RIGHT, 0);
++			gr_color(mBadgeBgColor.red, mBadgeBgColor.green, mBadgeBgColor.blue, mBadgeBgColor.alpha);
++			gr_textEx_scaleW(bx, l3, line3.c_str(), infoFont, bRight - bx - bw - 12, TEXT_ONLY_RIGHT, 0);
++		}
++		return;
++	}
++
+ 	int contentH = mFontHeight + infoH + 2;
+ 	int top = yPos + (rowH - contentH) / 2;
+ 	int line1Y = top + mFontHeight / 2;
+diff --git a/gui/objects.hpp b/gui/objects.hpp
+index 78167a1..48c3369 100755
+--- a/gui/objects.hpp
++++ b/gui/objects.hpp
+@@ -634,6 +634,18 @@ protected:
+ 	FontResource* mInfoFont;     // font for the second line and the badge (defaults to the list font)
+ 	int mInfoFontHeight;
+ 	COLOR mInfoColor, mBadgeBgColor, mBadgeFgColor, mBadgeArchiveColor, mBadgeApkColor;
++	// SCRP: backup list mode (<rowinfo backup="1" countvar="..."/>): folders are shown as backups
++	struct BackupInfo {
++		unsigned long long size;
++		std::string parts;       // "System, Data, Boot"
++		std::string fs;          // "ext4/f2fs"
++		int dataFiles;
++		int hashFiles;
++	};
++	bool mBackupRows;
++	std::string mCountVar;       // data manager variable that receives the number of folders in the list
++	std::map<std::string, BackupInfo> mBackupCache;
++	void ScrpScanBackups(const std::string& folder);
+ 	std::string mFilterVar;      // data manager variable with the search text, set by <search name="..."/>
+ 	std::string mFilter;         // lower-case copy of the search text; empty = no search
+ 	void SetFilter(const std::string& value);
