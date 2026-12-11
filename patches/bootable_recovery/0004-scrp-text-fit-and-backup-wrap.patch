@@ -1,0 +1,260 @@
+diff --git a/gui/fileselector.cpp b/gui/fileselector.cpp
+index 673a232..1613c93 100644
+--- a/gui/fileselector.cpp
++++ b/gui/fileselector.cpp
+@@ -79,6 +79,75 @@ static std::string scrp_format_date(time_t t)
+ 	return buf;
+ }
+ 
++// Shorten text so it is no wider than maxW pixels, ending in "..." (never cuts a UTF-8 character).
++static std::string scrp_ellipsize(const std::string& in, void* font, int maxW)
++{
++	if (in.empty() || !font)
++		return in;
++	if (maxW <= 0)
++		return "";
++	if (twrpTruetype::gr_ttf_measureEx(in.c_str(), font) <= maxW)
++		return in;
++
++	// byte offsets where a character starts
++	std::vector<size_t> cuts;
++	for (size_t i = 0; i < in.size(); i++)
++		if (((unsigned char)in[i] & 0xC0) != 0x80)
++			cuts.push_back(i);
++
++	// binary search for the longest prefix that still fits together with "..."
++	size_t lo = 0, hi = cuts.size();
++	while (lo < hi) {
++		size_t mid = (lo + hi + 1) / 2;
++		std::string t = in.substr(0, cuts[mid - 1]) + "...";
++		if (twrpTruetype::gr_ttf_measureEx(t.c_str(), font) <= maxW)
++			lo = mid;
++		else
++			hi = mid - 1;
++	}
++	if (lo == 0)
++		return "...";
++	return in.substr(0, cuts[lo - 1]) + "...";
++}
++
++// Pack the pieces of a comma separated list (plus an optional tail such as "| ext4") into at most
++// maxLines lines of maxW pixels; whatever still does not fit ends the last line with "...".
++static std::vector<std::string> scrp_wrap_list(const std::vector<std::string>& items, const std::string& tail,
++	void* font, int maxW, size_t maxLines)
++{
++	std::vector<std::string> pieces;
++	for (size_t i = 0; i < items.size(); i++)
++		pieces.push_back(items.at(i) + ((i + 1 < items.size()) ? "," : ""));
++	if (!tail.empty())
++		pieces.push_back(tail);
++
++	std::vector<std::string> lines;
++	std::string cur;
++	for (size_t i = 0; i < pieces.size(); i++) {
++		std::string cand = cur.empty() ? pieces.at(i) : cur + " " + pieces.at(i);
++		if (twrpTruetype::gr_ttf_measureEx(cand.c_str(), font) <= maxW) {
++			cur = cand;
++		} else {
++			if (!cur.empty())
++				lines.push_back(cur);
++			cur = pieces.at(i);
++		}
++	}
++	if (!cur.empty())
++		lines.push_back(cur);
++
++	if (lines.size() > maxLines) {
++		std::string last = lines.at(maxLines - 1);
++		for (size_t k = maxLines; k < lines.size(); k++)
++			last += " " + lines.at(k);
++		lines.resize(maxLines);
++		lines.back() = last;
++	}
++	for (size_t i = 0; i < lines.size(); i++)
++		lines.at(i) = scrp_ellipsize(lines.at(i), font, maxW);
++	return lines;
++}
++
+ // upper-case extension without the dot (max 4 chars), or "" when there is none
+ static std::string scrp_extension(const std::string& name)
+ {
+@@ -219,7 +288,7 @@ GUIFileSelector::GUIFileSelector(xml_node<>* node) : GUIScrollList(node)
+ 		attr = child->first_attribute("backup");
+ 		if (attr && std::string(attr->value()) == "1") {
+ 			mBackupRows = true;
+-			iconHeight = std::max(iconHeight, mFontHeight + 2 * mInfoFontHeight + 14);
++			iconHeight = std::max(iconHeight, mFontHeight + 3 * mInfoFontHeight + 20);
+ 		}
+ 		attr = child->first_attribute("countvar");
+ 		if (attr)
+@@ -442,7 +511,7 @@ void GUIFileSelector::ScrpScanBackups(const std::string& folder)
+ 			closedir(dir);
+ 		}
+ 
+-		for (size_t k = 0; k < parts.size() && k < 5; k++) {
++		for (size_t k = 0; k < parts.size(); k++) {
+ 			std::string nice = parts.at(k);
+ 			if (nice == "efs")
+ 				nice = "EFS";
+@@ -452,11 +521,6 @@ void GUIFileSelector::ScrpScanBackups(const std::string& folder)
+ 				info.parts += ", ";
+ 			info.parts += nice;
+ 		}
+-		if (parts.size() > 5) {
+-			char more[24];
+-			snprintf(more, sizeof(more), " +%d", (int)(parts.size() - 5));
+-			info.parts += more;
+-		}
+ 		for (size_t k = 0; k < systems.size(); k++) {
+ 			if (!info.fs.empty())
+ 				info.fs += "/";
+@@ -705,44 +769,69 @@ void GUIFileSelector::RenderItem(size_t itemindex, int yPos, bool selected)
+ 	int infoH = mInfoFontHeight ? mInfoFontHeight : mFontHeight;
+ 
+ 	if (mBackupRows && isFolder) {
+-		// ---- SCRP backup row: name / "Date | Size" / "partitions . fs" + checksum badge
++		// ---- SCRP backup row: name / "Date | Size" + checksum badge / partitions (wrapped over two lines)
+ 		std::map<std::string, BackupInfo>::const_iterator it = mBackupCache.find(fd->fileName);
+-		int bContentH = mFontHeight + 2 * infoH + 8;
++		int bContentH = mFontHeight + 3 * infoH + 12;
+ 		int bTop = yPos + (rowH - bContentH) / 2;
+ 		int l1 = bTop + mFontHeight / 2;
+ 		int l2 = bTop + mFontHeight + 4 + infoH / 2;
+ 		int l3 = bTop + mFontHeight + 8 + infoH + infoH / 2;
++		int l4 = bTop + mFontHeight + 12 + 2 * infoH + infoH / 2;
+ 		int bx = mRenderX + maxIconWidth + 5;
+ 		int bRight = mRenderX + mRenderW - mFastScrollW - 10;
++		void* nameFont = mFont->GetResource();
+ 
+ 		if (selected)
+ 			gr_color(mFontHighlightColor.red, mFontHighlightColor.green, mFontHighlightColor.blue, mFontHighlightColor.alpha);
+ 		else
+ 			gr_color(mFontColor.red, mFontColor.green, mFontColor.blue, mFontColor.alpha);
+-		gr_textEx_scaleW(bx, l1, text.c_str(), mFont->GetResource(), bRight - bx, TEXT_ONLY_RIGHT, 0);
+-
+-		std::string line2 = "Date: " + scrp_format_date(fd->lastModified);
+-		if (it != mBackupCache.end())
+-			line2 += " | Size: " + scrp_format_size((off_t)it->second.size);
+-		gr_color(mInfoColor.red, mInfoColor.green, mInfoColor.blue, mInfoColor.alpha);
+-		gr_textEx_scaleW(bx, l2, line2.c_str(), infoFont, bRight - bx, TEXT_ONLY_RIGHT, 0);
++		std::string shownName = scrp_ellipsize(text, nameFont, bRight - bx);
++		gr_textEx_scaleW(bx, l1, shownName.c_str(), nameFont, bRight - bx, TEXT_ONLY_RIGHT, 0);
+ 
++		// badge on the date line, so a long partition list can never run under it
++		int bw = 0;
+ 		if (it != mBackupCache.end()) {
+-			std::string line3 = it->second.parts.empty() ? std::string("No partition data") : it->second.parts;
+-			if (!it->second.fs.empty())
+-				line3 += " | " + it->second.fs;
+ 			bool hashed = it->second.dataFiles > 0 && it->second.hashFiles >= it->second.dataFiles;
+ 			std::string badge = hashed ? "Checksums OK" : "No checksums";
+-			int bw = twrpTruetype::gr_ttf_measureEx(badge.c_str(), infoFont) + 16;
++			bw = twrpTruetype::gr_ttf_measureEx(badge.c_str(), infoFont) + 16;
+ 			int bh = infoH + 4;
+ 			COLOR bg = hashed ? mBadgeBgColor : mBadgeArchiveColor;
+ 			COLOR fg = hashed ? mBadgeFgColor : COLOR(240, 240, 240, 255);
+ 			gr_color(bg.red, bg.green, bg.blue, bg.alpha);
+-			gr_fill(bRight - bw, l3 - bh / 2, bw, bh);
++			gr_fill(bRight - bw, l2 - bh / 2, bw, bh);
+ 			gr_color(fg.red, fg.green, fg.blue, fg.alpha);
+-			gr_textEx_scaleW(bRight - bw + 8, l3, badge.c_str(), infoFont, bw, TEXT_ONLY_RIGHT, 0);
++			gr_textEx_scaleW(bRight - bw + 8, l2, badge.c_str(), infoFont, bw, TEXT_ONLY_RIGHT, 0);
++		}
++
++		std::string line2 = "Date: " + scrp_format_date(fd->lastModified);
++		if (it != mBackupCache.end())
++			line2 += " | Size: " + scrp_format_size((off_t)it->second.size);
++		line2 = scrp_ellipsize(line2, infoFont, bRight - bx - (bw ? bw + 12 : 0));
++		gr_color(mInfoColor.red, mInfoColor.green, mInfoColor.blue, mInfoColor.alpha);
++		gr_textEx_scaleW(bx, l2, line2.c_str(), infoFont, bRight - bx, TEXT_ONLY_RIGHT, 0);
++
++		if (it != mBackupCache.end()) {
++			std::vector<std::string> names;
++			const std::string& plist = it->second.parts;
++			size_t startPos = 0;
++			while (startPos < plist.size()) {
++				size_t comma = plist.find(", ", startPos);
++				if (comma == std::string::npos) {
++					names.push_back(plist.substr(startPos));
++					break;
++				}
++				names.push_back(plist.substr(startPos, comma - startPos));
++				startPos = comma + 2;
++			}
++			if (names.empty())
++				names.push_back("No partition data");
++			std::string tail = it->second.fs.empty() ? std::string() : "| " + it->second.fs;
++			std::vector<std::string> lines = scrp_wrap_list(names, tail, infoFont, bRight - bx, 2);
+ 			gr_color(mBadgeBgColor.red, mBadgeBgColor.green, mBadgeBgColor.blue, mBadgeBgColor.alpha);
+-			gr_textEx_scaleW(bx, l3, line3.c_str(), infoFont, bRight - bx - bw - 12, TEXT_ONLY_RIGHT, 0);
++			if (lines.size() > 0)
++				gr_textEx_scaleW(bx, l3, lines.at(0).c_str(), infoFont, bRight - bx, TEXT_ONLY_RIGHT, 0);
++			if (lines.size() > 1)
++				gr_textEx_scaleW(bx, l4, lines.at(1).c_str(), infoFont, bRight - bx, TEXT_ONLY_RIGHT, 0);
+ 		}
+ 		return;
+ 	}
+@@ -780,11 +869,13 @@ void GUIFileSelector::RenderItem(size_t itemindex, int yPos, bool selected)
+ 	else
+ 		gr_color(mFontColor.red, mFontColor.green, mFontColor.blue, mFontColor.alpha);
+ 	int nameW = rightEdge - textX - (badgeW ? badgeW + 10 : 0);
+-	gr_textEx_scaleW(textX, line1Y, text.c_str(), mFont->GetResource(), nameW, TEXT_ONLY_RIGHT, 0);
++	std::string shownName = scrp_ellipsize(text, mFont->GetResource(), nameW);
++	gr_textEx_scaleW(textX, line1Y, shownName.c_str(), mFont->GetResource(), nameW, TEXT_ONLY_RIGHT, 0);
+ 
+ 	// "size | date" (folders: "Folder | date")
+ 	std::string info = isFolder ? std::string("Folder") : scrp_format_size(fd->fileSize);
+ 	info += " | " + scrp_format_date(fd->lastModified);
++	info = scrp_ellipsize(info, infoFont, rightEdge - textX);
+ 	gr_color(mInfoColor.red, mInfoColor.green, mInfoColor.blue, mInfoColor.alpha);
+ 	gr_textEx_scaleW(textX, line2Y, info.c_str(), infoFont, rightEdge - textX, TEXT_ONLY_RIGHT, 0);
+ }
+diff --git a/gui/partitionlist.cpp b/gui/partitionlist.cpp
+index fd78cba..778936a 100755
+--- a/gui/partitionlist.cpp
++++ b/gui/partitionlist.cpp
+@@ -49,6 +49,33 @@ static int scrp_wipe_rank(const std::string& mp)
+ 	return -1;
+ }
+ 
++// Shorten text so it is no wider than maxW pixels, ending in "..." (never cuts a UTF-8 character).
++static std::string scrp_ellipsize(const std::string& in, void* font, int maxW)
++{
++	if (in.empty() || !font)
++		return in;
++	if (maxW <= 0)
++		return "";
++	if (twrpTruetype::gr_ttf_measureEx(in.c_str(), font) <= maxW)
++		return in;
++	std::vector<size_t> cuts;
++	for (size_t i = 0; i < in.size(); i++)
++		if (((unsigned char)in[i] & 0xC0) != 0x80)
++			cuts.push_back(i);
++	size_t lo = 0, hi = cuts.size();
++	while (lo < hi) {
++		size_t mid = (lo + hi + 1) / 2;
++		std::string t = in.substr(0, cuts[mid - 1]) + "...";
++		if (twrpTruetype::gr_ttf_measureEx(t.c_str(), font) <= maxW)
++			lo = mid;
++		else
++			hi = mid - 1;
++	}
++	if (lo == 0)
++		return "...";
++	return in.substr(0, cuts[lo - 1]) + "...";
++}
++
+ static std::string scrp_size_text(unsigned long long bytes)
+ {
+ 	char buf[48];
+@@ -346,7 +373,9 @@ void GUIPartitionList::RenderItem(size_t itemindex, int yPos, bool selected)
+ 		gr_color(mFontHighlightColor.red, mFontHighlightColor.green, mFontHighlightColor.blue, mFontHighlightColor.alpha);
+ 	else
+ 		gr_color(mFontColor.red, mFontColor.green, mFontColor.blue, mFontColor.alpha);
+-	gr_textEx_scaleW(textX, centerY, text.c_str(), mFont->GetResource(), rightEdge - textX - detailW - 20, TEXT_ONLY_RIGHT, 0);
++	int partNameW = rightEdge - textX - detailW - 20;
++	std::string shownName = scrp_ellipsize(text, mFont->GetResource(), partNameW);
++	gr_textEx_scaleW(textX, centerY, shownName.c_str(), mFont->GetResource(), partNameW, TEXT_ONLY_RIGHT, 0);
+ 
+ 	if (detailW > 0) {
+ 		const COLOR& c = dim ? mDimColor : mInfoColor;

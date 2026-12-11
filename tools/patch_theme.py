@@ -145,6 +145,16 @@ imgs += '\t\t<image name="scrp_backup_icon" filename="ic_backup" retainaspect="1
 imgs += '\t\t<image name="scrp_ic_storage" filename="ic_storage" retainaspect="1"/>\n'
 imgs += '\t\t<image name="scrp_sad_cat" filename="sad_cat" retainaspect="1"/>\n'
 imgs += '\t\t<image name="scrp_search_clear" filename="search_clear" retainaspect="1"/>\n'
+imgs += '\t\t<image name="scrp_extra_cat" filename="extra_cat" retainaspect="1"/>\n'
+imgs += '\t\t<image name="scrp_extra_cat_s" filename="extra_cat_s" retainaspect="1"/>\n'
+imgs += '\t\t<image name="scrp_paw_bg" filename="paw_bg"/>\n'
+imgs += '\t\t<image name="scrp_card" filename="scrp_card"/>\n'
+imgs += '\t\t<image name="scrp_card_dim" filename="scrp_card_dim"/>\n'
+imgs += '\t\t<image name="scrp_pill" filename="scrp_pill" retainaspect="1"/>\n'
+imgs += '\t\t<image name="scrp_check_on_s" filename="scrp_check_on_s" retainaspect="1"/>\n'
+imgs += '\t\t<image name="scrp_check_off_s" filename="scrp_check_off_s" retainaspect="1"/>\n'
+for _n in ('log', 'adb', 'terminal', 'shield', 'storage', 'power', 'reboot', 'rb_system', 'rb_download'):
+    imgs += f'\t\t<image name="scrp_x_{_n}" filename="ic_{_n}" retainaspect="1"/>\n'
 ui = rep(ui, '<image name="logo" filename="logo" retainaspect="1"/>\n', imgs)
 hdr = '''<fill color="%accent_color%">
 				<placement x="0" y="0" w="%screen_width%" h="%header_height%"/>
@@ -651,6 +661,232 @@ rs_new = f"""<page name="restore">
 		</page>"""
 i, j = page_span(pt, 'restore'); pt = pt[:i] + rs_new + pt[j:]
 
+
+# ---- Extra Options, Reboot and Mount (SCRP): cat + label pill, tool cards, TWRP's own actions reused
+def card(y, title, sub, icon, act, conds=(), dim=False, h=148):
+    c = cond_xml(list(conds)); cc = ('\n\t\t\t\t' + c) if c else ''
+    tcol = '#8C7D78' if dim else '%text_color%'
+    scol = '#96783C' if dim else '%gold_color%'
+    return f"""			<image>{cc}
+				<image resource="{'scrp_card_dim' if dim else 'scrp_card'}"/>
+				<placement x="36" y="{y}"/>
+			</image>
+			<image>{cc}
+				<image resource="scrp_x_{icon}"/>
+				<placement x="120" y="{y + h // 2}" placement="4"/>
+			</image>
+			<text color="{tcol}">{cc}
+				<font resource="font_m"/>
+				<placement x="196" y="{y + 20}"/>
+				<text>{title}</text>
+			</text>
+			<text color="{scol}">{cc}
+				<font resource="font_s"/>
+				<placement x="196" y="{y + 78}"/>
+				<text>{sub}</text>
+			</text>
+			<button style="tab">{cc}
+				<placement x="36" y="{y}" w="1008" h="{h}"/>
+				{act}
+			</button>
+"""
+
+def page_top(name, title, subtitle, cat='scrp_extra_cat', pill=None, cat_y=352, pill_y=462, cat_conds=(), paw=True):
+    cc = cond_xml(list(cat_conds)); cc = ('\n\t\t\t\t' + cc) if cc else ''
+    out = f"""<page name="{name}">
+			<template name="page"/>
+"""
+    if paw:
+        out += """			<image>
+				<image resource="scrp_paw_bg"/>
+				<placement x="0" y="%header_height%"/>
+			</image>
+"""
+    out += f"""			<text style="text_l">
+				<placement x="%col1_x_header%" y="%row3_header_y%"/>
+				<text>{title}</text>
+			</text>
+			<text style="text_m">
+				<placement x="%col1_x_header%" y="%row4_header_y%"/>
+				<text>{subtitle}</text>
+			</text>
+"""
+    if cat:
+        out += f"""			<image>{cc}
+				<image resource="{cat}"/>
+				<placement x="540" y="{cat_y}" placement="4"/>
+			</image>
+"""
+    if pill:
+        out += f"""			<image>
+				<image resource="scrp_pill"/>
+				<placement x="540" y="{pill_y}" placement="4"/>
+			</image>
+			<text color="%gold_color%">
+				<font resource="font_s"/>
+				<placement x="540" y="{pill_y - 18}" placement="5"/>
+				<text>{pill}</text>
+			</text>
+"""
+    return out
+
+KEYS = lambda back: f"""			<action>
+				<touch key="home"/>
+				<action function="page">main</action>
+			</action>
+			<action>
+				<touch key="back"/>
+				<action function="page">{back}</action>
+			</action>
+"""
+BACK_EXTRA = '<action function="page">advanced</action>'
+
+# --- Extra Options: six cards
+CARDS = [
+ ('Copy Log', 'Save recovery log to internal storage or SD card', 'log', '<action function="page">copylog</action>', []),
+ ('ADB Sideload', 'Install packages via ADB sideload command', 'adb', '<action function="page">sideload</action>', ['<condition var1="tw_has_data_media" var2="1"/>']),
+ ('Terminal', 'Access recovery shell and command line', 'terminal', '<action function="page">terminalcommand</action>', []),
+ ('Fix Contexts', 'Restore SELinux contexts and permissions', 'shield', '<action function="page">fixcontexts</action>', ['<condition var1="tw_has_data_media" var2="1"/>']),
+ ('Mount', 'Mount or unmount system partitions and storage', 'storage', '<action function="page">mount</action>', []),
+ ('Reboot', 'Reboot system, recovery, bootloader, or power off', 'power', '<action function="page">reboot</action>', []),
+]
+ex = page_top('advanced', 'Extra Options', 'Advanced system and developer tools', pill='Developer Tools')
+for k, (title, sub, icon, act, conds) in enumerate(CARDS):
+    ex += card(520 + k * 164, title, sub, icon, act, conds)
+ex += """			<text color="#CFC3BD">
+				<font resource="font_s"/>
+				<placement x="540" y="1522" placement="5"/>
+				<text>Select an option to run advanced tools</text>
+			</text>
+""" + KEYS('main') + """			<template name="scrp_tabs_extra"/>
+		</page>"""
+i, j = page_span(pt, 'advanced'); pt = pt[:i] + ex + pt[j:]
+
+# --- Reboot: targets come from TWRP's own reboot list (same conditions and actions)
+rb_old = stock_page('reboot')
+rb_items = {}
+for m in re.finditer(r'<listitem name="\{@\w+=([^}]*)\}">(.*?)</listitem>', rb_old, re.S):
+    rb_items[m.group(1)] = (re.findall(r'<condition [^>]*/>', m.group(2)), re.search(r'<actions>.*?</actions>', m.group(2), re.S).group(0))
+RB = [  # stock label, card title, subtitle, icon, dim
+ ('System', 'System', 'Reboot normally into Android system', 'rb_system', False),
+ ('Recovery', 'Recovery', 'Restart directly back into SCRP recovery', 'reboot', False),
+ ('Download', 'Download Mode', 'Reboot into Samsung Download mode (Odin)', 'rb_download', False),
+ ('Fastboot', 'Fastboot', 'Reboot into Fastboot / Bootloader mode', 'adb', False),
+ ('Power Off', 'Power Off', 'Shut down the device completely', 'power', True),
+]
+NO_SYS = '<condition var1="tw_backup_system_size" op="&lt;" var2="%tw_min_system%"/>'
+HAS_SYS = '<condition var1="tw_backup_system_size" op="&gt;=" var2="%tw_min_system%"/>'
+rb = page_top('reboot', 'Reboot', 'Select a reboot target or power off', pill='Power Options', cat_conds=[HAS_SYS])
+rb += f"""			<fill color="%accent_color%">
+				{NO_SYS}
+				<placement x="36" y="276" w="1008" h="148"/>
+			</fill>
+			<fill color="#3A1511">
+				{NO_SYS}
+				<placement x="39" y="279" w="1002" h="142"/>
+			</fill>
+			<image>
+				{NO_SYS}
+				<image resource="scrp_ic_warning"/>
+				<placement x="104" y="350" placement="4"/>
+			</image>
+			<text color="%gold_color%">
+				{NO_SYS}
+				<font resource="font_m"/>
+				<placement x="172" y="292"/>
+				<text>WARNING</text>
+			</text>
+			<text color="%text_color%">
+				{NO_SYS}
+				<font resource="font_s"/>
+				<placement x="172" y="342"/>
+				<text>No system found! The phone may bootloop when</text>
+			</text>
+			<text color="%text_color%">
+				{NO_SYS}
+				<font resource="font_s"/>
+				<placement x="172" y="380"/>
+				<text>you try to boot into the android.</text>
+			</text>
+"""
+for k, (label, title, sub, icon, dim) in enumerate(RB):
+    conds, acts = rb_items[label]
+    rb += card(520 + k * 164, title, sub, icon, acts, conds, dim=dim)
+rb += chip(260, 1360, 560, 84, 'Back to Extra Options', BACK_EXTRA, bg='#2A2A2A')
+rb += """			<text color="#CFC3BD">
+				<font resource="font_s"/>
+				<placement x="540" y="1478" placement="5"/>
+				<text>Select reboot target</text>
+			</text>
+""" + KEYS('advanced') + """			<template name="scrp_tabs_extra"/>
+		</page>"""
+i, j = page_span(pt, 'reboot'); pt = pt[:i] + rb + pt[j:]
+
+# --- Mount: checklist, read-only switch, storage / MTP chips
+mt = page_top('mount', 'Mount', 'Select partitions to mount', cat='scrp_extra_cat_s', pill='Mount Partitions', cat_y=336, pill_y=412)
+mt += """			<partitionlist>
+				<placement x="%indent%" y="458" w="%content_width%" h="700"/>
+				<listtype name="mount"/>
+				<icon selected="scrp_check_on_s" unselected="scrp_check_off_s"/>
+				<rowinfo font="font_s" color="#9A9A9A" dim="#6E6E6E"/>
+			</partitionlist>
+"""
+NOT_SUPER = '<condition var1="tw_is_super" op="=" var2="0"/>'
+RO_OFF = '<condition var1="tw_mount_system_ro" op="=" var2="0"/>'
+RO_ON = '<condition var1="tw_mount_system_ro" op="!=" var2="0"/>'
+mt += f"""			<fill color="#5A5A5A">
+				{NOT_SUPER}
+				<placement x="36" y="1176" w="1008" h="104"/>
+			</fill>
+			<fill color="#2A2A2A">
+				{NOT_SUPER}
+				<placement x="39" y="1179" w="1002" h="98"/>
+			</fill>
+"""
+for state, cond, icon_res, act in (
+        ('off', RO_OFF, 'scrp_check_off_s', '<action function="mountsystemtoggle">1</action>'),
+        ('on', RO_ON, 'scrp_check_on_s', '<actions>\n\t\t\t\t\t<action function="set">tw_lifetime_writes=2</action>\n\t\t\t\t\t<action function="page">system_readonly_check</action>\n\t\t\t\t</actions>')):
+    cx_ = cond_xml([cond, NOT_SUPER])
+    mt += f"""			<image>
+				{cx_}
+				<image resource="{icon_res}"/>
+				<placement x="100" y="1228" placement="4"/>
+			</image>
+			<text color="%text_color%">
+				{cx_}
+				<font resource="font_s"/>
+				<placement x="160" y="1186"/>
+				<text>Mount system partition read-only</text>
+			</text>
+			<text color="#9A9A9A">
+				{cx_}
+				<font resource="font_s"/>
+				<placement x="160" y="1230"/>
+				<text>Protects system from accidental modification</text>
+			</text>
+			<button style="tab">
+				{cx_}
+				<placement x="36" y="1176" w="1008" h="104"/>
+				{act}
+			</button>
+"""
+sel_storage = '<actions>\n\t\t\t\t\t<action function="set">tw_back=mount</action>\n\t\t\t\t\t<action function="overlay">select_storage</action>\n\t\t\t\t</actions>'
+mt += chip(36, 1300, 492, 84, 'Select Storage', sel_storage, bg='#6E1D14')
+mt += chip(552, 1300, 492, 84, 'Enable MTP', '<action function="startmtp"/>', ['<condition var1="tw_has_mtp" var2="1"/>', '<condition var1="tw_mtp_enabled" var2="0"/>'], bg='#6E1D14')
+mt += chip(552, 1300, 492, 84, 'Disable MTP', '<action function="stopmtp"/>', ['<condition var1="tw_has_mtp" var2="1"/>', '<condition var1="tw_mtp_enabled" var2="1"/>'], bg='#6E1D14')
+NEEDS_DECRYPT = ['<condition var1="tw_is_encrypted" var2="1"/>', '<condition var1="tw_is_decrypted" var2="0"/>']
+decrypt_act = ('<actions>\n\t\t\t\t\t<action function="set">tw_crypto_user_id=0</action>\n\t\t\t\t\t<action function="set">tw_crypto_password=</action>'
+               '\n\t\t\t\t\t<action function="set">tw_password_fail=0</action>\n\t\t\t\t\t<action function="set">tw_crypto_pwtype=%tw_crypto_pwtype_0%</action>'
+               '\n\t\t\t\t\t<action function="page">decrypt</action>\n\t\t\t\t</actions>')
+mt += chip(260, 1404, 560, 84, 'Back to Extra Options', BACK_EXTRA, ['<condition var1="tw_is_encrypted" var2="0"/>'], bg='#2A2A2A')
+mt += chip(260, 1404, 560, 84, 'Back to Extra Options', BACK_EXTRA, ['<condition var1="tw_is_encrypted" var2="1"/>', '<condition var1="tw_is_decrypted" var2="1"/>'], bg='#2A2A2A')
+mt += chip(36, 1404, 492, 84, 'Back to Extra Options', BACK_EXTRA, NEEDS_DECRYPT, bg='#2A2A2A')
+mt += chip(552, 1404, 492, 84, 'Decrypt Data', decrypt_act, NEEDS_DECRYPT, bg='#6E1D14')
+mt += KEYS('advanced') + """			<template name="scrp_tabs_extra"/>
+		</page>"""
+i, j = page_span(pt, 'mount'); pt = pt[:i] + mt + pt[j:]
+
+
 # ============================================================ write
 os.makedirs(os.path.join(OUT, 'images'), exist_ok=True)
 open(os.path.join(OUT, 'ui.xml'), 'w', encoding='utf-8').write(ui)
@@ -745,4 +981,47 @@ if os.path.exists(cat_src):
         f = 1.0 - (yy - start) / float(ch - start)
         for xx in range(cw): px[xx, yy] = int(px[xx, yy] * f)
     cat.putalpha(ca); cat.save(os.path.join(IMG, 'sad_cat.png'), optimize=True)
+
+
+# 7) Extra Options / Reboot / Mount art: excited cat, faint paw-print background, rounded tool cards, label pill
+import random
+art_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'art')
+ec = os.path.join(art_dir, 'excited_cat.png')
+if os.path.exists(ec):
+    ecat = Image.open(ec).convert('RGBA')
+    ecat.resize((190, 190), Image.LANCZOS).save(os.path.join(IMG, 'extra_cat.png'), optimize=True)
+    ecat.resize((140, 140), Image.LANCZOS).save(os.path.join(IMG, 'extra_cat_s.png'), optimize=True)
+
+def paw_tile(size, rgba):
+    S4 = 4; w, h = size
+    pm = Image.new('RGBA', (w * S4, h * S4), (0, 0, 0, 0)); pd = ImageDraw.Draw(pm)
+    cx, cy = w * S4 // 2, h * S4 // 2 + h * S4 // 10
+    u = w * S4 / 100.0
+    pd.ellipse((cx - 28 * u, cy - 2 * u, cx + 28 * u, cy + 38 * u), fill=rgba)
+    for dx, dy, rx, ry in ((-38, -14, 9, 13), (-14, -30, 10, 14), (14, -30, 10, 14), (38, -14, 9, 13)):
+        pd.ellipse((cx + (dx - rx) * u, cy + (dy - ry) * u, cx + (dx + rx) * u, cy + (dy + ry) * u), fill=rgba)
+    return pm.resize((w, h), Image.LANCZOS)
+
+bgw, bgh = 1080, 1346                    # between the header and the tab bar (logical px)
+pb = Image.new('RGBA', (bgw, bgh), (35, 35, 35, 255)); rnd = random.Random(7)
+for gy in range(5):
+    for gx in range(4):
+        sz = rnd.randint(110, 150)
+        px_ = int(gx * 270 + 135 + rnd.randint(-45, 45) - sz / 2 + (135 if gy % 2 else 0)) % (bgw - sz)
+        py_ = int(gy * 270 + 135 + rnd.randint(-40, 40) - sz / 2)
+        tile = paw_tile((sz, sz), (58, 58, 58, 255)).rotate(rnd.randint(-40, 40), expand=True, resample=Image.BICUBIC)
+        pb.alpha_composite(tile, (max(0, min(bgw - tile.width, px_)), max(0, min(bgh - tile.height, py_))))
+pb.convert('RGB').save(os.path.join(IMG, 'paw_bg.png'), optimize=True)
+
+save(rrect((1008, 148), (2, 2, 1006, 146), 34, (116, 22, 17, 255), G, 4), 'scrp_card', (1008, 148))
+save(rrect((1008, 148), (2, 2, 1006, 146), 34, (74, 24, 20, 255), (150, 120, 60, 255), 4), 'scrp_card_dim', (1008, 148))
+save(rrect((340, 64), (1, 1, 339, 63), 31, (0, 0, 0, 96), (255, 201, 77, 70), 2), 'scrp_pill', (340, 64))
+# small check boxes for the dense Mount list
+son = rrect((64, 64), (3, 3, 61, 61), 12, G)
+sd = ImageDraw.Draw(son)
+sd.line([(20 * 4, 20 * 4), (44 * 4, 44 * 4)], fill=(26, 26, 26, 255), width=7 * 4)
+sd.line([(44 * 4, 20 * 4), (20 * 4, 44 * 4)], fill=(26, 26, 26, 255), width=7 * 4)
+save(son, 'scrp_check_on_s', (64, 64))
+save(rrect((64, 64), (5, 5, 59, 59), 12, (0, 0, 0, 0), G, 4), 'scrp_check_off_s', (64, 64))
+
 print(f'theme patched -> {OUT} ({recolored} stock images recolored)')
