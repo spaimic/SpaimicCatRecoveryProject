@@ -6,8 +6,10 @@ usage: patch_theme.py <stock_twres_dir> <out_twres_dir> <splash_png> [icons_src_
 The stock theme is authored at 1080x1920 and TWRP scales it to the screen, so all art here
 is authored at that LOGICAL size (physical = logical x 0.667 wide, x 0.7917 tall on the A10).
 """
-import os, re, sys
+import os, re, sys, datetime
 from PIL import Image, ImageDraw
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import scrp_settings
 
 STOCK, OUT, SPLASH = sys.argv[1:4]
 ICONS = sys.argv[4] if len(sys.argv) > 4 else None
@@ -692,12 +694,13 @@ def card(y, title, sub, icon, act, conds=(), dim=False, h=148):
 """
 
 def page_top(name, title, subtitle, cat='scrp_extra_cat', pill=None, cat_y=352, pill_y=462, cat_conds=(), paw=True):
-    cc = cond_xml(list(cat_conds)); cc = ('\n\t\t\t\t' + cc) if cc else ''
+    cc = cond_xml(list(cat_conds) + ['<condition var1="tw_scrp_show_cat" var2="1"/>']); cc = ('\n\t\t\t\t' + cc) if cc else ''
     out = f"""<page name="{name}">
 			<template name="page"/>
 """
     if paw:
         out += """			<image>
+				<condition var1="tw_scrp_show_paw_bg" var2="1"/>
 				<image resource="scrp_paw_bg"/>
 				<placement x="0" y="%header_height%"/>
 			</image>
@@ -887,6 +890,12 @@ mt += KEYS('advanced') + """			<template name="scrp_tabs_extra"/>
 i, j = page_span(pt, 'mount'); pt = pt[:i] + mt + pt[j:]
 
 
+# ---- Settings screens (own module)
+_info = dict(build=os.environ.get('SCRP_BUILD', 'dev'),
+             kernel=os.environ.get('SCRP_KERNEL', '4.4.177-TeamWinRecoveryProject'),
+             date=datetime.datetime.now(datetime.timezone.utc).strftime('%b %d, %Y'))
+ui, pt, _grp_heights = scrp_settings.apply(ui, pt, None, ICONS, dict(cond_xml=cond_xml, chip=chip, page_span=page_span, stock_page=stock_page), _info)
+
 # ============================================================ write
 os.makedirs(os.path.join(OUT, 'images'), exist_ok=True)
 open(os.path.join(OUT, 'ui.xml'), 'w', encoding='utf-8').write(ui)
@@ -1024,4 +1033,5 @@ sd.line([(44 * 4, 20 * 4), (20 * 4, 44 * 4)], fill=(26, 26, 26, 255), width=7 * 
 save(son, 'scrp_check_on_s', (64, 64))
 save(rrect((64, 64), (5, 5, 59, 59), 12, (0, 0, 0, 0), G, 4), 'scrp_check_off_s', (64, 64))
 
+scrp_settings.make_art(IMG, ICONS, _grp_heights)
 print(f'theme patched -> {OUT} ({recolored} stock images recolored)')

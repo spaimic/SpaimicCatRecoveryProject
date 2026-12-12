@@ -121,7 +121,7 @@ jobs:
         run: |
           python tools/make_icons.py icons/src build/gen/twres/images
           # SCRP_CPP=1: the theme uses the rich rows / in-list search from patches/bootable_recovery
-          SCRP_CPP=${{ inputs.apply_patches && '1' || '0' }} python tools/patch_theme.py reference/twres_stock build/gen/twres overlay/twres/images/splash_scrp.png icons/src
+          SCRP_BUILD=${{ github.run_number }} SCRP_CPP=${{ inputs.apply_patches && '1' || '0' }} python tools/patch_theme.py reference/twres_stock build/gen/twres overlay/twres/images/splash_scrp.png icons/src
           python tools/repack.py --base out-raw/recovery.img \
             --overlay build/gen --overlay overlay \
             --out out --name SCRP-src --version "${GITHUB_RUN_NUMBER}" \
